@@ -4,21 +4,23 @@
  */
 
 import type { CommandHandler } from "../types.js";
-import { PLATFORMS } from "@omnichat/core";
+import { getSDK } from "../types.js";
 
 export const guildCommand: CommandHandler = {
   description: "查看服务器信息 [Discord]",
-  handler: async (message, sdk) => {
-    if (message.platform !== PLATFORMS.DISCORD) {
-      await sdk.send(message.platform, {
+  handler: async (ctx) => {
+    const sdk = getSDK(ctx);
+
+    if (ctx.platform !== "discord") {
+      await ctx.reply({
         text: "ℹ️ 此命令仅支持 Discord",
-      }, { to: message.to.id });
+      });
       return;
     }
 
     try {
       // Use unified API
-      const guilds = await sdk.getGuilds(message.platform);
+      const guilds = await sdk.getGuilds(ctx.platform);
 
       if (guilds && guilds.length > 0) {
         const guildList = guilds.map(guild =>
@@ -33,22 +35,22 @@ export const guildCommand: CommandHandler = {
           ...guildList,
         ].join("\n");
 
-        await sdk.send(message.platform, { text: response }, { to: message.to.id });
+        await ctx.reply({ text: response });
         console.log("✅ Guild info sent");
       }
     } catch (error: any) {
       console.error("❌ Failed to get guild info:", error.message);
-      await sdk.send(message.platform, {
+      await ctx.reply({
         text: `❌ 获取服务器信息失败: ${error.message}`,
-      }, { to: message.to.id });
+      });
     }
   },
 };
 
 export const infoCommand: CommandHandler = {
   description: "获取信息 /info [media|user|msg]",
-  handler: async (message, sdk) => {
-    const text = message.content.text ? message.content.text.trim() : "";
+  handler: async (ctx) => {
+    const text = ctx.text?.trim() || "";
     const args = text.split(" ");
     const target = args[1];
 
@@ -58,46 +60,46 @@ export const infoCommand: CommandHandler = {
       // 没有参数时显示当前消息的基本信息
       const response = [
         `📊 当前消息信息:`,
-        `类型: ${message.content.mediaType || "文本"}`,
-        `消息ID: ${message.messageId}`,
-        `发送者: ${message.from.name || message.from.id}`,
-        `发送者ID: ${message.from.id}`,
+        `类型: ${ctx.media?.type || "文本"}`,
+        `消息ID: ${ctx.messageId}`,
+        `发送者: ${ctx.from.name || ctx.from.id}`,
+        `发送者ID: ${ctx.from.id}`,
       ];
-      if (message.content.mediaUrl) {
-        response.push(`媒体URL: ${message.content.mediaUrl}`);
+      if (ctx.media?.url) {
+        response.push(`媒体URL: ${ctx.media.url}`);
       }
-      if (message.content.text) {
-        response.push(`文本: ${message.content.text}`);
+      if (ctx.text) {
+        response.push(`文本: ${ctx.text}`);
       }
 
-      await sdk.send(message.platform, { text: response.join("\n") }, { to: message.to.id });
+      await ctx.reply({ text: response.join("\n") });
       console.log("✅ Message info sent");
       return;
     }
 
     if (target === "media") {
-      const hasMedia = message.content.mediaUrl && message.content.mediaUrl.startsWith("http");
+      const hasMedia = ctx.media?.url;
       if (!hasMedia) {
-        await sdk.send(message.platform, { text: "❓ This message has no media" }, { to: message.to.id });
+        await ctx.reply({ text: "❓ This message has no media" });
         console.log("⚠️ No media found");
       } else {
-        await sdk.send(message.platform, {
-          text: `📊 Media Info:\n\nType: ${message.content.mediaType}\nURL: ${message.content.mediaUrl}\nMessage ID: ${message.messageId}`,
-        }, { to: message.to.id });
+        await ctx.reply({
+          text: `📊 Media Info:\n\nType: ${ctx.media?.type}\nURL: ${ctx.media?.url}\nMessage ID: ${ctx.messageId}`,
+        });
         console.log("✅ Media info sent");
       }
     } else if (target === "user") {
-      await sdk.send(message.platform, {
-        text: `👤 User Info:\n\nName: ${message.from.name || "N/A"}\nID: ${message.from.id}\nType: ${message.from.type}`,
-      }, { to: message.to.id });
+      await ctx.reply({
+        text: `👤 User Info:\n\nName: ${ctx.from.name || "N/A"}\nID: ${ctx.from.id}`,
+      });
       console.log("✅ User info sent");
     } else if (target === "msg") {
-      await sdk.send(message.platform, {
-        text: `📨 Message Info:\n\nType: ${message.type}\nID: ${message.messageId}\nFrom: ${message.from.id}\nText: ${message.content.text || "[No text]"}`,
-      }, { to: message.to.id });
+      await ctx.reply({
+        text: `📨 Message Info:\n\nID: ${ctx.messageId}\nFrom: ${ctx.from.id}\nText: ${ctx.text || "[No text]"}`,
+      });
       console.log("✅ Message info sent");
     } else {
-      await sdk.send(message.platform, { text: "❓ Unknown info type. Try: media, user, msg" }, { to: message.to.id });
+      await ctx.reply({ text: "❓ Unknown info type. Try: media, user, msg" });
       console.log("⚠️ Unknown target");
     }
   },

@@ -6,6 +6,8 @@ import type {
   SendResult,
   PollInput,
   PollResult,
+  UnifiedEmbed,
+  ChatInfo,
 } from "@omnichat/core";
 import type { Message, MessageContent, Participant, ReplyReference } from "@omnichat/core";
 import type { Capabilities } from "@omnichat/core";
@@ -89,8 +91,13 @@ export class SlackAdapter implements FullAdapter {
       }
 
       this.logger.info("Slack adapter initialized successfully");
-    } catch (error: any) {
-      if ((error as any).code === "MODULE_NOT_FOUND") {
+    } catch (error: unknown) {
+      // Type guard for Node.js error with code property
+      const isNodeError = (err: unknown): err is { code: string } => {
+        return typeof err === 'object' && err !== null && 'code' in err;
+      };
+
+      if (isNodeError(error) && error.code === "MODULE_NOT_FOUND") {
         this.logger.warn("@slack/web-api not installed. Install with: npm install @slack/web-api");
         this.logger.warn("Creating mock adapter for development...");
         this.client = null;
@@ -309,6 +316,160 @@ export class SlackAdapter implements FullAdapter {
     throw new Error("Slack does not have native polls. Consider using a workflow app or external polling service.");
   }
 
+  /**
+   * Send a unified embed (converts to Slack Block Kit)
+   */
+  async sendEmbed(target: string, embed: UnifiedEmbed, options?: SendOptions): Promise<SendResult> {
+    if (!this.client) {
+      throw new Error("Slack client not initialized");
+    }
+
+    validateRequired(target, "target");
+
+    this.logger.debug(`Sending embed to channel ${target}`);
+
+    try {
+      // Convert UnifiedEmbed to Slack Block Kit format
+      const blocks: any[] = [];
+
+      // Header with title
+      if (embed.title) {
+        blocks.push({
+          type: "header",
+          text: {
+            type: "plain_text",
+            text: embed.title,
+          },
+        });
+      }
+
+      // Author and description section
+      if (embed.author || embed.description) {
+        const sectionText: string[] = [];
+        if (embed.author) {
+          if (embed.author.url) {
+            sectionText.push(`*<${embed.author.url}|${embed.author.name}>*`);
+          } else {
+            sectionText.push(`*${embed.author.name}*`);
+          }
+        }
+        if (embed.description) {
+          sectionText.push(embed.description);
+        }
+
+        const sectionBlock: any = {
+          type: "section",
+          text: {
+            type: "mrkdwn",
+            text: sectionText.join("\n"),
+          },
+        };
+
+        // Add thumbnail accessory if provided
+        if (embed.thumbnail?.url) {
+          sectionBlock.accessory = {
+            type: "image",
+            image_url: embed.thumbnail.url,
+            alt_text: embed.title || "thumbnail",
+          };
+        }
+
+        blocks.push(sectionBlock);
+      }
+
+      // Fields
+      if (embed.fields && embed.fields.length > 0) {
+        // Group inline fields (max 2 per row for Slack)
+        const inlineFields = embed.fields.filter(f => f.inline);
+        const blockFields = embed.fields.filter(f => !f.inline);
+
+        // Process inline fields in pairs
+        for (let i = 0; i < inlineFields.length; i += 2) {
+          const fieldsInRow = inlineFields.slice(i, i + 2);
+          blocks.push({
+            type: "section",
+            fields: fieldsInRow.map(f => ({
+              type: "mrkdwn",
+              text: `*${f.name}*\n${f.value}`,
+            })),
+          });
+        }
+
+        // Process block fields
+        for (const field of blockFields) {
+          blocks.push({
+            type: "section",
+            text: {
+              type: "mrkdwn",
+              text: `*${field.name}*\n${field.value}`,
+            },
+          });
+        }
+      }
+
+      // Image
+      if (embed.image?.url) {
+        blocks.push({
+          type: "image",
+          image_url: embed.image.url,
+          alt_text: embed.title || "image",
+        });
+      }
+
+      // Footer and timestamp
+      if (embed.footer || embed.timestamp) {
+        const footerText: string[] = [];
+        if (embed.footer?.text) {
+          footerText.push(embed.footer.text);
+        }
+        if (embed.timestamp) {
+          const date = typeof embed.timestamp === "string" ? new Date(embed.timestamp) : embed.timestamp;
+          footerText.push(`<!date^${Math.floor(date.getTime() / 1000)}^{date_num} {time_secs}|${date.toLocaleString()}>`);
+        }
+
+        blocks.push({
+          type: "context",
+          elements: footerText.map(text => ({
+            type: "mrkdwn",
+            text,
+          })),
+        });
+      }
+
+      // Build message options
+      const messageOptions: any = {
+        channel: target,
+        blocks: blocks,
+        text: embed.title || embed.description || "Embed", // Fallback text
+      };
+
+      // Handle thread reply
+      if (options?.threadId) {
+        messageOptions.thread_ts = String(options.threadId);
+      }
+
+      // Handle reply to message
+      if (options?.replyToMessageId) {
+        const [channelId, threadTs] = parseMessageId(options.replyToMessageId);
+        messageOptions.thread_ts = threadTs || options.replyToMessageId;
+      }
+
+      const result: any = await this.client.chat.postMessage(messageOptions);
+
+      this.logger.info(`Embed sent successfully. TS: ${result.ts}`);
+
+      return {
+        platform: this.platform,
+        messageId: `${target}:${result.ts}`,
+        chatId: target,
+        timestamp: Number(result.ts) * 1000,
+      };
+    } catch (error) {
+      this.logger.error(`Failed to send embed to channel ${target}`, error);
+      throw error;
+    }
+  }
+
   async addReaction(messageId: string, emoji: string): Promise<void> {
     if (!this.client) {
       throw new Error("Slack client not initialized");
@@ -457,35 +618,51 @@ export class SlackAdapter implements FullAdapter {
     }
   }
 
-  async getChannelInfo(channelId: string): Promise<{
-    id: string;
-    name: string;
-    type: "user" | "channel" | "group";
-    topic?: string;
-    memberCount?: number;
-  }> {
+  /**
+   * Get unified chat information
+   * @param chatId - Channel/Group/IM ID
+   */
+  async getChatInfo(chatId: string): Promise<ChatInfo> {
     if (!this.client) {
       throw new Error("Slack client not initialized");
     }
 
-    this.logger.debug(`Fetching channel info for ${channelId}`);
+    this.logger.debug(`Fetching chat info for ${chatId}`);
 
     try {
       const info: any = await this.client.conversations.info({
-        channel: channelId,
+        channel: chatId,
       });
 
       const channel = info.channel;
 
+      // Determine chat type
+      let type: ChatInfo["type"];
+      if (channel.is_im) {
+        type = "private";
+      } else if (channel.is_mpim || channel.is_group) {
+        type = "group";
+      } else if (channel.is_channel) {
+        // Public or private channel
+        type = channel.is_private ? "group" : "channel";
+      } else {
+        type = "group";
+      }
+
       return {
         id: channel.id,
-        name: channel.name,
-        type: channel.is_im ? "user" : channel.is_mpim ? "group" : "channel",
-        topic: channel.topic?.value,
+        title: channel.name || channel.name_normalized || chatId,
+        username: channel.user, // For DMs, this is the user ID
+        type,
+        description: channel.purpose?.value || channel.topic?.value,
         memberCount: channel.num_members,
+        // Slack doesn't provide chat avatars directly, but we can construct user avatar URLs
+        avatar: channel.user ? `https://avatars.slack-edge.com/${channel.user}` : undefined,
+        isBotAdmin: channel.is_member === true,
+        raw: channel,
       };
     } catch (error) {
-      this.logger.error(`Failed to fetch channel info for ${channelId}`, error);
+      this.logger.error(`Failed to fetch chat info for ${chatId}`, error);
       throw error;
     }
   }
@@ -621,7 +798,13 @@ export class SlackAdapter implements FullAdapter {
 
     if (msg.files && msg.files.length > 0) {
       content.mediaUrl = msg.files[0].url_private || msg.files[0].url;
-      content.mediaType = msg.files[0].mimetype?.split("/")[0] as any;
+      // Map MIME type to media type
+      const mimeType = msg.files[0].mimetype?.split("/")[0];
+      if (mimeType === "image" || mimeType === "video" || mimeType === "audio") {
+        content.mediaType = mimeType;
+      } else {
+        content.mediaType = "file";
+      }
     }
 
     if (msg.attachments && msg.attachments.length > 0) {

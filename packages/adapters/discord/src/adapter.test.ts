@@ -1,5 +1,13 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
 import { DiscordAdapter } from "./adapter.js";
+import type { SendContent } from "@omnichat/core";
+
+/**
+ * Test content with embed for testing
+ */
+interface TestSendContent extends SendContent {
+  embed?: { title?: string; description?: string };
+}
 
 // Mock factory - creates fresh mock Discord client instances
 const createMockDiscordClient = () => ({
@@ -45,7 +53,7 @@ const createMockDiscordModule = () => {
 
   // Use class syntax to make Client work with 'new' operator
   const MockClient = class {
-    constructor(_options: any) {
+    constructor(_options: unknown) {
       Object.assign(this, clientMethods);
     }
   };
@@ -177,7 +185,7 @@ describe("DiscordAdapter", () => {
     mockClient = mockDiscordModule._clientMethods;
 
     adapter = new DiscordAdapter();
-    adapter._testDiscordModule = mockDiscordModule;
+    (adapter as unknown as Record<string, unknown>)["_testDiscordModule"] = mockDiscordModule;
   });
 
   afterEach(() => {
@@ -324,7 +332,7 @@ describe("DiscordAdapter", () => {
       const result = await adapter.send("123456789", {
         text: "Embed message",
         embed,
-      } as any);
+      } as unknown as TestSendContent);
 
       expect(result.messageId).toBeDefined();
       expect(mockChannel.send).toHaveBeenCalledWith({
@@ -566,12 +574,12 @@ describe("DiscordAdapter", () => {
     });
   });
 
-  describe("getChannelInfo", () => {
+  describe("getChatInfo", () => {
     beforeEach(async () => {
       await adapter.init({ botToken: "test_token" });
     });
 
-    it("should get channel info successfully", async () => {
+    it("should get chat info successfully", async () => {
       const mockChannel = {
         id: "123456789",
         name: "general",
@@ -582,12 +590,12 @@ describe("DiscordAdapter", () => {
       };
       mockClient.channels.fetch.mockResolvedValue(mockChannel);
 
-      const info = await adapter.getChannelInfo("123456789");
+      const info = await adapter.getChatInfo("123456789");
 
       expect(info.id).toBe("123456789");
-      expect(info.name).toBe("general");
+      expect(info.title).toBe("general");
       expect(info.type).toBe("channel");
-      expect(info.topic).toBe("General chat");
+      expect(info.description).toBe("General chat");
     });
 
     it("should detect DM channel type", async () => {
@@ -599,9 +607,9 @@ describe("DiscordAdapter", () => {
       };
       mockClient.channels.fetch.mockResolvedValue(mockChannel);
 
-      const info = await adapter.getChannelInfo("123456789");
+      const info = await adapter.getChatInfo("123456789");
 
-      expect(info.type).toBe("user");
+      expect(info.type).toBe("private");
     });
 
     it("should detect thread channel type", async () => {
@@ -613,7 +621,7 @@ describe("DiscordAdapter", () => {
       };
       mockClient.channels.fetch.mockResolvedValue(mockChannel);
 
-      const info = await adapter.getChannelInfo("123456789");
+      const info = await adapter.getChatInfo("123456789");
 
       expect(info.type).toBe("group");
     });
@@ -1117,7 +1125,7 @@ describe("DiscordAdapter", () => {
       };
       const mockCollection = {
         size: 1,
-        map: vi.fn().mockImplementation((fn: (m: any) => any) => [fn(mockMessage)]),
+        map: vi.fn().mockImplementation((fn: (m: unknown) => unknown) => [fn(mockMessage)]),
       };
       const mockChannel = {
         messages: {
@@ -1158,13 +1166,13 @@ describe("DiscordAdapter", () => {
       };
       const mockCollection = {
         size: 1,
-        map: vi.fn().mockImplementation((fn: (m: any) => any) => [fn(mockMessage)]),
+        map: vi.fn().mockImplementation((fn: (m: unknown) => unknown) => [fn(mockMessage)]),
       };
-      (mockClient.channels as any).fetchPinned = vi.fn().mockResolvedValue(mockCollection);
+      (mockClient.channels as unknown as Record<string, unknown>)["fetchPinned"] = vi.fn().mockResolvedValue(mockCollection);
 
       const result = await adapter.getPins("123456789");
 
-      expect((mockClient.channels as any).fetchPinned).toHaveBeenCalled();
+      expect((mockClient.channels as unknown as Record<string, unknown>)["fetchPinned"]).toHaveBeenCalled();
       expect(Array.isArray(result)).toBe(true);
     });
   });
@@ -1376,7 +1384,7 @@ describe("DiscordAdapter", () => {
       const mockGuild = {
         roles: {
           cache: {
-            map: vi.fn().mockImplementation((fn: (r: any) => any) => [
+            map: vi.fn().mockImplementation((fn: (r: unknown) => unknown) => [
               fn({ id: "role1", name: "Role 1" }),
               fn({ id: "role2", name: "Role 2" }),
             ]),

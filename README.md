@@ -2,7 +2,7 @@
 
 🚀 **Omnichannel messaging SDK for all platforms**
 
-Write once, run everywhere. Send and receive messages across Telegram, Discord, WhatsApp, Slack, Signal, and more with a single, unified API.
+Write once, run everywhere. Send and receive messages across Telegram, Discord, Slack, and more with a single, unified API.
 
 ## 🎯 Features
 
@@ -101,11 +101,8 @@ sdk.on(async (message) => {
 | Telegram | `@omnichat/telegram` | ✅ Production Ready | Full feature support, 50+ methods |
 | Discord | `@omnichat/discord` | ✅ Production Ready | Full feature support, 40+ methods |
 | Slack | `@omnichat/slack` | ✅ Production Ready | Full feature support |
-| WhatsApp | `@omnichat/whatsapp` | ⚠️ Partial | Needs improvements |
-| Signal | `@omnichat/signal` | 🔴 Experimental | Stub implementation |
-| iMessage | `@omnichat/imessage` | 🔴 Experimental | macOS only, send-only |
 
-> **Note**: Focus development on Telegram and Discord adapters. Other adapters are experimental or partial.
+> **Note**: Focus development on Telegram, Discord, and Slack adapters.
 
 ## 📨 Message Operations
 
@@ -161,6 +158,173 @@ await sdk.sendPoll("telegram", "123456789", {
   options: ["Red", "Blue", "Green"],
 });
 ```
+
+## 📁 File Operations
+
+The SDK provides a unified file interface through the `FileAdapter` interface:
+
+```typescript
+import { FileInfo, DownloadResult, UploadResult } from "@omnichat/core";
+
+// Download a file
+const result = await adapter.downloadFile("file_id");
+console.log(result.info.name);     // File name
+console.log(result.info.size);     // File size in bytes
+console.log(result.info.mimeType); // MIME type
+console.log(result.buffer);        // File content as Buffer
+
+// Download to a specific path
+const result = await adapter.downloadFile("file_id", { path: "/tmp/file.jpg" });
+console.log(result.localPath);     // "/tmp/file.jpg"
+
+// Get file info without downloading
+const info: FileInfo = await adapter.getFileInfo("file_id");
+console.log(info.url);             // Temporary download URL
+console.log(info.expiresAt);       // URL expiration timestamp
+
+// Get temporary URL directly
+const url: string = await adapter.getFileUrl("file_id");
+
+// Upload a file
+const uploadResult: UploadResult = await adapter.uploadFile(
+  "chat_id",
+  Buffer.from("file content"),  // or file path string
+  {
+    name: "document.pdf",
+    mimeType: "application/pdf",
+    caption: "Important document"
+  }
+);
+console.log(uploadResult.id);      // Uploaded file ID
+```
+
+## ⚠️ Error Handling
+
+The SDK provides a comprehensive error handling system with typed error codes:
+
+```typescript
+import {
+  SDKError,
+  ErrorCode,
+  isSDKError,
+  isErrorCode,
+  wrapError,
+  // Specific error types
+  AdapterNotFoundError,
+  AdapterNotInitializedError,
+  MessageNotFoundError,
+  ChatNotFoundError,
+  FileTooLargeError,
+  InvalidMediaError,
+} from "@omnichat/core";
+
+// Error codes for type-safe handling
+try {
+  await sdk.send("telegram", { text: "Hello" }, { to: "123456789" });
+} catch (error) {
+  if (isSDKError(error)) {
+    console.log(error.code);      // ErrorCode.ADAPTER_NOT_INITIALIZED
+    console.log(error.context);   // { platform: "telegram", method: "send" }
+    console.log(error.cause);     // Original error if wrapped
+
+    // Type-safe error code checking
+    if (isErrorCode(error, ErrorCode.ADAPTER_NOT_INITIALIZED)) {
+      // Handle not initialized
+    }
+  }
+}
+
+// Wrap external errors with context
+try {
+  await externalOperation();
+} catch (error) {
+  throw wrapError(error, ErrorCode.EXTERNAL_API_ERROR, {
+    context: { operation: "externalOperation" }
+  });
+}
+
+// Available error codes
+enum ErrorCode {
+  UNKNOWN = "UNKNOWN",
+  CONFIGURATION = "CONFIGURATION_ERROR",
+  ADAPTER_NOT_FOUND = "ADAPTER_NOT_FOUND",
+  ADAPTER_NOT_INITIALIZED = "ADAPTER_NOT_INITIALIZED",
+  CAPABILITY_NOT_SUPPORTED = "CAPABILITY_NOT_SUPPORTED",
+  MESSAGE_NOT_FOUND = "MESSAGE_NOT_FOUND",
+  CHAT_NOT_FOUND = "CHAT_NOT_FOUND",
+  USER_NOT_FOUND = "USER_NOT_FOUND",
+  FILE_NOT_FOUND = "FILE_NOT_FOUND",
+  FILE_TOO_LARGE = "FILE_TOO_LARGE",
+  INVALID_MEDIA = "INVALID_MEDIA",
+  RATE_LIMIT = "RATE_LIMIT_ERROR",
+  NETWORK = "NETWORK_ERROR",
+  AUTHENTICATION = "AUTHENTICATION_ERROR",
+  PERMISSION = "PERMISSION_ERROR",
+  VALIDATION = "VALIDATION_ERROR",
+  API_CALL = "API_CALL_ERROR",
+}
+```
+
+## 🎯 Context Layer (Beta)
+
+The Context layer provides a unified message context abstraction that simplifies cross-platform bot development:
+
+```typescript
+import { SDK, createContext, OmnichatContext } from "@omnichat/core";
+
+const sdk = new SDK({ /* config */ });
+await sdk.init();
+
+// Listen for messages with context
+sdk.on(async (message) => {
+  // Create context from message
+  const ctx = createContext(sdk.getAdapter("telegram"), message);
+
+  // Unified API - works the same on all platforms
+  await ctx.reply("Hello!");           // Reply to message
+  await ctx.react("👍");               // Add reaction
+  await ctx.typing();                  // Send typing indicator
+
+  // Access message properties
+  console.log(ctx.text);               // Message text
+  console.log(ctx.from.name);          // Sender name
+  console.log(ctx.chatId);             // Chat ID
+
+  // Platform-specific extensions (TypeScript type narrowing)
+  if (ctx.telegram) {
+    await ctx.telegram.answerCallbackQuery("Got it!");
+  }
+  if (ctx.discord) {
+    await ctx.discord.addRoles(["member"]);
+  }
+});
+```
+
+### Context Properties
+
+| Property | Type | Description |
+|----------|------|-------------|
+| `platform` | `string` | Platform identifier |
+| `messageId` | `string` | Message ID |
+| `chatId` | `string` | Chat/channel ID |
+| `from` | `ContextUser` | Message sender |
+| `text` | `string?` | Text content (if text message) |
+| `media` | `ContextMedia?` | Media content (if media message) |
+| `chat` | `ContextChat?` | Chat information |
+| `isReply` | `boolean?` | Whether this is a reply |
+| `isForwarded` | `boolean?` | Whether this is forwarded |
+
+### Context Methods
+
+| Method | Description |
+|--------|-------------|
+| `reply(content, options?)` | Reply to this message |
+| `edit(newContent)` | Edit this message |
+| `delete()` | Delete this message |
+| `react(emoji)` | Add reaction |
+| `typing()` | Send typing indicator |
+| `sendText(text)` | Send text (shorthand) |
+| `sendPhoto(url, caption?)` | Send photo (shorthand) |
 
 ## 🎛️ Capability Detection
 
@@ -324,10 +488,7 @@ omnichat/
 │   │   │   │   ├── adapter.ts
 │   │   │   │   └── adapter.test.ts
 │   │   │   └── integration/   # 集成测试
-│   │   ├── slack/             # Slack 适配器
-│   │   ├── whatsapp/          # WhatsApp 适配器 (部分支持)
-│   │   ├── signal/            # Signal 适配器 (实验性)
-│   │   └── imessage/          # iMessage 适配器 (实验性)
+│   │   └── slack/             # Slack 适配器
 │   └── examples/       # Usage examples
 │       └── src/
 │           └── bots/

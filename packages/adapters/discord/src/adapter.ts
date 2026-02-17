@@ -6,6 +6,8 @@ import type {
   SendResult,
   PollInput,
   PollResult,
+  UnifiedEmbed,
+  ChatInfo,
 } from "@omnichat/core";
 import type {
   Message,
@@ -31,23 +33,37 @@ export interface DiscordConfig extends AdapterConfig {
 }
 
 /**
+ * Discord button with extended properties
+ */
+export interface DiscordButton {
+  text?: string;
+  label?: string;
+  data?: string;
+  customId?: string;
+  style?: number;
+  emoji?: string;
+  url?: string;
+}
+
+/**
  * Discord-specific send content
  */
 export interface DiscordSendContent {
   text?: string;
   mediaUrl?: string;
   mediaType?: import("@omnichat/core").MediaType;
-  buttons?: import("@omnichat/core").Button[][];
+  buttons?: DiscordButton[][];
   stickerId?: string;
   poll?: {
     question: string;
     options: string[];
     multi?: boolean;
+    openPeriod?: number;
   };
   /** Discord embed */
   embed?: DiscordEmbed;
   /** Discord components (buttons, select menus) */
-  components?: any[];
+  components?: unknown[];
 }
 
 /**
@@ -236,18 +252,8 @@ export interface DiscordEmbed {
   thumbnail?: { url: string };
   image?: { url: string };
   footer?: { text: string; icon_url?: string };
+  author?: { name: string; url?: string; icon_url?: string };
   timestamp?: string | Date;
-}
-
-/**
- * Discord Button component
- */
-export interface DiscordButton {
-  label: string;
-  style?: 'Primary' | 'Secondary' | 'Success' | 'Danger';
-  customId?: string;
-  url?: string;
-  emoji?: string;
 }
 
 /**
@@ -408,8 +414,13 @@ export class DiscordAdapter implements FullAdapter {
       // Login
       await this.client.login(this.config.botToken);
       this.logger.info("Discord adapter initialized successfully");
-    } catch (error: any) {
-      if ((error as any).code === "MODULE_NOT_FOUND") {
+    } catch (error: unknown) {
+      // Type guard for Node.js error with code property
+      const isNodeError = (err: unknown): err is { code: string } => {
+        return typeof err === 'object' && err !== null && 'code' in err;
+      };
+
+      if (isNodeError(error) && error.code === "MODULE_NOT_FOUND") {
         this.logger.warn("discord.js not installed. Install with: npm install discord.js");
         this.logger.warn("Creating mock adapter for development...");
         this.client = null;
@@ -429,7 +440,8 @@ export class DiscordAdapter implements FullAdapter {
       throw new Error("Target (channel ID) is required");
     }
 
-    const discordContent = content as any;
+    // Cast to DiscordSendContent for Discord-specific properties
+    const discordContent = content as DiscordSendContent;
     if (!content.text && !content.mediaUrl && !discordContent.embed) {
       throw new Error("Either text, mediaUrl, or embed is required");
     }
@@ -441,10 +453,15 @@ export class DiscordAdapter implements FullAdapter {
 
     this.logger.debug(`Sending message to channel ${channelId}`);
 
-    let result: any;
+    let result: { id: string; channelId: string; createdTimestamp?: number };
 
     try {
-      const payload: any = {};
+      const payload: {
+        content?: string;
+        files?: Array<{ attachment: string; description?: string }>;
+        embeds?: DiscordEmbed[];
+        components?: unknown[];
+      } = {};
 
       // Handle text content
       if (content.text) {
@@ -464,10 +481,10 @@ export class DiscordAdapter implements FullAdapter {
       // Handle unified buttons format (cross-platform)
       // Format: buttons: [[{ text: "Label", data: "callback_data" }, ...], ...]
       if (discordContent.buttons && Array.isArray(discordContent.buttons)) {
-        const Discord: any = this._testDiscordModule || await import("discord.js");
-        payload.components = discordContent.buttons.map((row: any[]) => {
+        const Discord = this._testDiscordModule || await import("discord.js");
+        payload.components = discordContent.buttons.map((row) => {
           // Build all buttons for this row first
-          const buttons = row.map((btn: any) => {
+          const buttons = row.map((btn) => {
             const button = new Discord.ButtonBuilder()
               .setLabel(btn.text || btn.label || '')
               .setCustomId(btn.data || btn.customId || `button_${Date.now()}`)
@@ -687,16 +704,18 @@ export class DiscordAdapter implements FullAdapter {
     const channelId = target.startsWith("channel:") ? target.replace("channel:", "") : target;
 
     try {
-      const Discord = await import("discord.js");
+      // Cast to DiscordSendContent to access openPeriod
+      const discordPoll = poll as DiscordSendContent["poll"] & PollInput;
+      const openPeriod = discordPoll?.openPeriod || 24;
 
       // Create poll using Discord's poll structure
       const pollData = {
         question: { text: poll.question },
-        answers: poll.options.map((opt, index) => ({
+        answers: poll.options.map((opt) => ({
           text: opt,
           pollMedia: null // Discord allows media with poll options
         })),
-        duration: (poll as any).openPeriod || 24, // in hours (using openPeriod as duration)
+        duration: openPeriod, // in hours (using openPeriod as duration)
         allowMultiselect: poll.multi || false,
       };
 
@@ -788,17 +807,62 @@ export class DiscordAdapter implements FullAdapter {
   }
 
   /**
-   * Send a Discord embed
+   * Send a unified embed (converts to Discord native embed)
    */
   async sendEmbed(
     target: string,
-    embed: DiscordEmbed,
-    text?: string,
+    embed: UnifiedEmbed,
     options?: SendOptions
   ): Promise<SendResult> {
-    const content: SendContent = { text };
-    (content as any).embed = embed as any;
-    return this.send(target, content, options);
+    // Convert UnifiedEmbed to DiscordEmbed
+    const discordEmbed: DiscordEmbed = {
+      title: embed.title,
+      description: embed.description,
+      url: embed.url,
+      color: typeof embed.color === 'string' ? this.parseColor(embed.color) : embed.color,
+      timestamp: embed.timestamp
+        ? (typeof embed.timestamp === 'string' ? embed.timestamp : embed.timestamp.toISOString())
+        : undefined,
+      footer: embed.footer ? {
+        text: embed.footer.text,
+        icon_url: embed.footer.iconUrl,
+      } : undefined,
+      author: embed.author ? {
+        name: embed.author.name,
+        url: embed.author.url,
+        icon_url: embed.author.iconUrl,
+      } : undefined,
+      thumbnail: embed.thumbnail ? { url: embed.thumbnail.url } : undefined,
+      image: embed.image ? { url: embed.image.url } : undefined,
+      fields: embed.fields,
+    };
+
+    const content: DiscordSendContent = { embed: discordEmbed };
+    return this.send(target, content as SendContent, options);
+  }
+
+  /**
+   * Parse color string to number
+   */
+  private parseColor(color: string): number {
+    // Handle hex colors
+    if (color.startsWith('#')) {
+      return parseInt(color.slice(1), 16);
+    }
+    // Handle named colors
+    const namedColors: Record<string, number> = {
+      red: 0xFF0000,
+      green: 0x00FF00,
+      blue: 0x0000FF,
+      yellow: 0xFFFF00,
+      purple: 0x800080,
+      orange: 0xFFA500,
+      pink: 0xFFC0CB,
+      cyan: 0x00FFFF,
+      white: 0xFFFFFF,
+      black: 0x000000,
+    };
+    return namedColors[color.toLowerCase()] ?? 0x5865F2; // Default Discord blurple
   }
 
   /**
@@ -831,9 +895,8 @@ export class DiscordAdapter implements FullAdapter {
       }))
     }];
 
-    const content: SendContent = { text };
-    (content as any).components = components;
-    return this.send(target, content, options);
+    const content: DiscordSendContent = { text, components };
+    return this.send(target, content as SendContent, options);
   }
 
   /**
@@ -866,10 +929,8 @@ export class DiscordAdapter implements FullAdapter {
       }))
     }];
 
-    const content: SendContent = {};
-    (content as any).embed = embed as any;
-    (content as any).components = components;
-    return this.send(target, content, options);
+    const content: DiscordSendContent = { embed, components };
+    return this.send(target, content as SendContent, options);
   }
 
   async getHistory(channel: string, limit: number): Promise<Message[]> {
@@ -923,35 +984,61 @@ export class DiscordAdapter implements FullAdapter {
     }
   }
 
-  async getChannelInfo(channelId: string): Promise<{
-    id: string;
-    name: string;
-    type: "user" | "channel" | "group";
-    topic?: string;
-    memberCount?: number;
-  }> {
+  /**
+   * Get unified chat information
+   * @param chatId - Channel/Guild/DM ID
+   */
+  async getChatInfo(chatId: string): Promise<ChatInfo> {
     if (!this.client) {
       throw new Error("Discord client not initialized");
     }
 
-    this.logger.debug(`Fetching channel info for ${channelId}`);
+    this.logger.debug(`Fetching chat info for ${chatId}`);
 
     try {
-      const channel: any = await this.client.channels.fetch(channelId);
+      // Try to fetch as a channel first
+      const channel: any = await this.client.channels.fetch(chatId);
 
-      // Check channel type - isDMOnly() doesn't exist in Discord.js v14
+      if (!channel) {
+        throw new Error(`Channel ${chatId} not found`);
+      }
+
+      // Determine chat type
+      let type: ChatInfo["type"];
       const isDM = channel.type === 1; // DM channel type
-      const isThread = channel.isThread();
+      const isGroupDM = channel.type === 3; // Group DM
+      const isThread = channel.isThread?.();
+
+      if (isDM) {
+        type = "private";
+      } else if (isGroupDM) {
+        type = "group";
+      } else if (isThread) {
+        type = "group";
+      } else {
+        // Regular guild channels (text, voice, announcement, stage, etc.)
+        type = "channel";
+      }
+
+      // Get avatar URL if available
+      let avatar: string | undefined;
+      if (isDM && channel.recipient?.avatar) {
+        avatar = `https://cdn.discordapp.com/avatars/${channel.recipient.id}/${channel.recipient.avatar}.png`;
+      }
 
       return {
         id: channel.id,
-        name: channel.name,
-        type: isDM ? "user" : isThread ? "group" : "channel",
-        topic: channel.topic,
-        memberCount: channel.memberCount,
+        title: channel.name || channel.recipient?.username || chatId,
+        username: channel.recipient?.username,
+        type,
+        description: channel.topic || undefined,
+        memberCount: channel.memberCount ?? channel.guild?.memberCount,
+        avatar,
+        isBotAdmin: channel.guild?.members?.me?.permissions?.has?.("Administrator") ?? false,
+        raw: channel,
       };
     } catch (error) {
-      this.logger.error(`Failed to fetch channel info for ${channelId}`, error);
+      this.logger.error(`Failed to fetch chat info for ${chatId}`, error);
       throw error;
     }
   }
@@ -1397,9 +1484,8 @@ export class DiscordAdapter implements FullAdapter {
       }],
     };
 
-    const content: SendContent = { text };
-    (content as any).components = [actionRow as any];
-    return this.send(target, content, options);
+    const content: DiscordSendContent = { text, components: [actionRow] };
+    return this.send(target, content as SendContent, options);
   }
 
   /**
@@ -1452,9 +1538,8 @@ export class DiscordAdapter implements FullAdapter {
       }],
     };
 
-    const content: SendContent = { text };
-    (content as any).components = [actionRow as any];
-    return this.send(target, content, options);
+    const content: DiscordSendContent = { text, components: [actionRow] };
+    return this.send(target, content as SendContent, options);
   }
 
   // =========================================================================
@@ -2516,7 +2601,13 @@ export class DiscordAdapter implements FullAdapter {
     if (msg.attachments && msg.attachments.size > 0) {
       const attachment = msg.attachments.first();
       content.mediaUrl = attachment.url;
-      content.mediaType = attachment.contentType?.split("/")[0] as any;
+      // Map content type to MediaType
+      const mimePrefix = attachment.contentType?.split("/")[0];
+      if (mimePrefix === "image" || mimePrefix === "video" || mimePrefix === "audio") {
+        content.mediaType = mimePrefix;
+      } else {
+        content.mediaType = "file";
+      }
     }
 
     const replyTo: ReplyReference | undefined = msg.reference

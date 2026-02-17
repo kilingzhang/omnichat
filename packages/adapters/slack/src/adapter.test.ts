@@ -1,6 +1,11 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
 import { SlackAdapter } from "./adapter.js";
 
+/**
+ * Type for mock Slack module
+ */
+type MockSlackModule = ReturnType<typeof createMockSlackModule>;
+
 // Mock factory - creates fresh mock Slack client instances
 const createMockSlackClient = () => ({
   auth: {
@@ -72,7 +77,7 @@ describe("SlackAdapter", () => {
 
     // Create adapter with mock module injected
     adapter = new SlackAdapter();
-    (adapter as any)._testSlackModule = mockModule;
+    (adapter as unknown as Record<string, unknown>)["_testSlackModule"] = mockModule;
   });
 
   afterEach(() => {
@@ -86,7 +91,8 @@ describe("SlackAdapter", () => {
 
     it("should initialize successfully with valid config", async () => {
       // Mock the dynamic import
-      vi.spyOn(adapter as any, "_testSlackModule", "get").mockReturnValue(mockModule);
+      const adapterAccess = adapter as unknown as Record<string, MockSlackModule>;
+      vi.spyOn(adapterAccess, "_testSlackModule", "get").mockReturnValue(mockModule);
 
       await adapter.init({ botToken: "xoxb-test-token" });
       expect(adapter.getCapabilities()).toBeDefined();
@@ -173,9 +179,9 @@ describe("SlackAdapter", () => {
     });
   });
 
-  describe("getChannelInfo", () => {
+  describe("getChatInfo", () => {
     it("should throw error if not initialized", async () => {
-      await expect(adapter.getChannelInfo("C123")).rejects.toThrow("not initialized");
+      await expect(adapter.getChatInfo("C123")).rejects.toThrow("not initialized");
     });
   });
 
@@ -189,7 +195,7 @@ describe("SlackAdapter", () => {
     it("should register message callback", () => {
       const callback = vi.fn();
       adapter.onMessage(callback);
-      expect((adapter as any).messageCallback).toBe(callback);
+      expect((adapter as unknown as Record<string, unknown>)["messageCallback"]).toBe(callback);
     });
   });
 
@@ -223,13 +229,15 @@ describe("SlackAdapter", () => {
   describe("destroy", () => {
     it("should cleanup resources", async () => {
       // Mock the dynamic import
-      vi.spyOn(adapter as any, "_testSlackModule", "get").mockReturnValue(mockModule);
+      const adapterAccess = adapter as unknown as Record<string, MockSlackModule>;
+      vi.spyOn(adapterAccess, "_testSlackModule", "get").mockReturnValue(mockModule);
 
       await adapter.init({ botToken: "xoxb-test-token" });
       await adapter.destroy();
 
-      expect((adapter as any).client).toBeNull();
-      expect((adapter as any).messageCallback).toBeUndefined();
+      const adapterProps = adapter as unknown as Record<string, unknown>;
+      expect(adapterProps["client"]).toBeNull();
+      expect(adapterProps["messageCallback"]).toBeUndefined();
     });
   });
 });

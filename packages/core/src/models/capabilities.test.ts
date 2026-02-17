@@ -1,6 +1,80 @@
 import { describe, it, expect } from "vitest";
 import { Capabilities, defaultCapabilities, mergeCapabilities, hasCapability } from "../models/capabilities.js";
 
+/**
+ * Helper to create test capabilities with specific values
+ */
+function createTestCapabilities(options: {
+  base?: { sendText?: boolean; sendMedia?: boolean; receive?: boolean };
+  conversation?: { reply?: boolean; edit?: boolean; delete?: boolean; threads?: boolean; quote?: boolean };
+  interaction?: { buttons?: boolean; polls?: boolean; reactions?: boolean; stickers?: boolean; effects?: boolean };
+  discovery?: { history?: boolean; search?: boolean; pins?: boolean; memberInfo?: boolean; channelInfo?: boolean };
+  management?: { kick?: boolean; ban?: boolean; timeout?: boolean; channelCreate?: boolean; channelEdit?: boolean; channelDelete?: boolean; permissions?: boolean };
+} = {}): Capabilities {
+  return {
+    base: {
+      sendText: options.base?.sendText ?? false,
+      sendMedia: options.base?.sendMedia ?? false,
+      receive: options.base?.receive ?? false,
+    },
+    conversation: {
+      reply: options.conversation?.reply ?? false,
+      edit: options.conversation?.edit ?? false,
+      delete: options.conversation?.delete ?? false,
+      threads: options.conversation?.threads ?? false,
+      quote: options.conversation?.quote ?? false,
+    },
+    interaction: {
+      buttons: options.interaction?.buttons ?? false,
+      polls: options.interaction?.polls ?? false,
+      reactions: options.interaction?.reactions ?? false,
+      stickers: options.interaction?.stickers ?? false,
+      effects: options.interaction?.effects ?? false,
+    },
+    discovery: {
+      history: options.discovery?.history ?? false,
+      search: options.discovery?.search ?? false,
+      pins: options.discovery?.pins ?? false,
+      pinMessage: false,
+      unpinMessage: false,
+      memberInfo: options.discovery?.memberInfo ?? false,
+      memberCount: false,
+      administrators: false,
+      channelInfo: options.discovery?.channelInfo ?? false,
+    },
+    management: {
+      kick: options.management?.kick ?? false,
+      ban: options.management?.ban ?? false,
+      mute: false,
+      timeout: options.management?.timeout ?? false,
+      unban: false,
+      channelCreate: options.management?.channelCreate ?? false,
+      channelEdit: options.management?.channelEdit ?? false,
+      channelDelete: options.management?.channelDelete ?? false,
+      permissions: options.management?.permissions ?? false,
+      setChatTitle: false,
+      setChatDescription: false,
+    },
+    advanced: {
+      inline: false,
+      deepLinks: false,
+      createInvite: false,
+      getInvites: false,
+      revokeInvite: false,
+      miniApps: false,
+      topics: false,
+      batch: false,
+      payments: false,
+      games: false,
+      videoChat: false,
+      stories: false,
+      customEmoji: false,
+      webhooks: false,
+      menuButton: false,
+    },
+  };
+}
+
 describe("Capabilities", () => {
   describe("defaultCapabilities", () => {
     it("should have all capabilities set to false", () => {
@@ -110,65 +184,41 @@ describe("Capabilities", () => {
 
   describe("hasCapability", () => {
     it("should return true for enabled capability", () => {
-      const caps: Capabilities = {
-        base: { sendText: true, sendMedia: false, receive: false } as any,
-        conversation: { reply: false, edit: false, delete: false, threads: false, quote: false } as any,
-        interaction: { buttons: false, polls: false, reactions: false, stickers: false, effects: false } as any,
-        discovery: { history: false, search: false, pins: false, memberInfo: false, channelInfo: false } as any,
-        management: { kick: false, ban: false, timeout: false, channelCreate: false, channelEdit: false, channelDelete: false, permissions: false } as any,
-      };
+      const caps = createTestCapabilities({ base: { sendText: true } });
 
       const result = hasCapability(caps, "base", "sendText");
       expect(result).toBe(true);
     });
 
     it("should return false for disabled capability", () => {
-      const caps: Capabilities = {
-        base: { sendText: true, sendMedia: false, receive: false } as any,
-        conversation: { reply: false, edit: false, delete: false, threads: false, quote: false } as any,
-        interaction: { buttons: false, polls: false, reactions: false, stickers: false, effects: false } as any,
-        discovery: { history: false, search: false, pins: false, memberInfo: false, channelInfo: false } as any,
-        management: { kick: false, ban: false, timeout: false, channelCreate: false, channelEdit: false, channelDelete: false, permissions: false } as any,
-      };
+      const caps = createTestCapabilities({ base: { sendText: true } });
 
       const result = hasCapability(caps, "base", "sendMedia");
       expect(result).toBe(false);
     });
 
     it("should return false for non-existent capability", () => {
-      const caps: Capabilities = {
-        base: { sendText: true, sendMedia: false, receive: false } as any,
-        conversation: { reply: false, edit: false, delete: false, threads: false, quote: false } as any,
-        interaction: { buttons: false, polls: false, reactions: false, stickers: false, effects: false } as any,
-        discovery: { history: false, search: false, pins: false, memberInfo: false, channelInfo: false } as any,
-        management: { kick: false, ban: false, timeout: false, channelCreate: false, channelEdit: false, channelDelete: false, permissions: false } as any,
-      };
+      const caps = createTestCapabilities({ base: { sendText: true } });
 
-      const result = hasCapability(caps, "base", "nonExistent");
+      const result = hasCapability(caps, "base", "nonExistent" as keyof typeof caps.base);
       expect(result).toBe(false);
     });
 
     it("should return false for non-existent category", () => {
-      const caps: Capabilities = {
-        base: { sendText: true, sendMedia: false, receive: false },
-        conversation: { reply: false, edit: false, delete: false, threads: false, quote: false },
-        interaction: { buttons: false, polls: false, reactions: false, stickers: false, effects: false },
-        discovery: { history: false, search: false, pins: false, memberInfo: false, channelInfo: false },
-        management: { kick: false, ban: false, timeout: false, channelCreate: false, channelEdit: false, channelDelete: false, permissions: false },
-      };
+      const caps = createTestCapabilities();
 
-      const result = hasCapability(caps, "nonExistent" as any, "sendText");
+      const result = hasCapability(caps, "nonExistent" as keyof Capabilities, "sendText");
       expect(result).toBe(false);
     });
 
     it("should check all capability categories", () => {
-      const caps: Capabilities = {
-        base: { sendText: true, sendMedia: false, receive: false } as any,
-        conversation: { reply: true, edit: false, delete: false, threads: false, quote: false } as any,
-        interaction: { buttons: true, polls: false, reactions: false, stickers: false, effects: false } as any,
-        discovery: { history: true, search: false, pins: false, memberInfo: false, channelInfo: false } as any,
-        management: { kick: true, ban: false, timeout: false, channelCreate: false, channelEdit: false, channelDelete: false, permissions: false } as any,
-      };
+      const caps = createTestCapabilities({
+        base: { sendText: true },
+        conversation: { reply: true },
+        interaction: { buttons: true },
+        discovery: { history: true },
+        management: { kick: true },
+      });
 
       expect(hasCapability(caps, "base", "sendText")).toBe(true);
       expect(hasCapability(caps, "conversation", "reply")).toBe(true);

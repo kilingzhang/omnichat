@@ -2,6 +2,8 @@
  * Moderation Service - Handles member warnings, mutes, kicks, and bans
  */
 
+import { TIME, TIME_MS } from "../constants.js";
+
 export interface Warning {
   userId: string;
   reason: string;
@@ -306,11 +308,11 @@ export class ModerationService {
 
     switch (unit) {
       case 'h':
-        return value * 60 * 60 * 1000; // hours
+        return value * TIME_MS.HOUR;
       case 'm':
-        return value * 60 * 1000; // minutes
+        return value * TIME_MS.MINUTE;
       case 'd':
-        return value * 24 * 60 * 60 * 1000; // days
+        return value * TIME_MS.DAY;
       default:
         return null;
     }
@@ -320,15 +322,15 @@ export class ModerationService {
    * Format duration for display
    */
   static formatDuration(ms: number): string {
-    const seconds = Math.floor(ms / 1000);
-    const minutes = Math.floor(seconds / 60);
-    const hours = Math.floor(minutes / 60);
-    const days = Math.floor(hours / 24);
+    const seconds = Math.floor(ms / TIME_MS.SECOND);
+    const minutes = Math.floor(seconds / TIME.SECONDS_PER_MINUTE);
+    const hours = Math.floor(minutes / TIME.MINUTES_PER_HOUR);
+    const days = Math.floor(hours / TIME.HOURS_PER_DAY);
 
     if (days > 0) {
-      return `${days}天${hours % 24}小时`;
+      return `${days}天${hours % TIME.HOURS_PER_DAY}小时`;
     } else if (hours > 0) {
-      return `${hours}小时${minutes % 60}分钟`;
+      return `${hours}小时${minutes % TIME.MINUTES_PER_HOUR}分钟`;
     } else if (minutes > 0) {
       return `${minutes}分钟`;
     } else {

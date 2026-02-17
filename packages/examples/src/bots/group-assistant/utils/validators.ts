@@ -1,8 +1,11 @@
 /**
  * Validation Utilities
+ *
+ * All functions use BaseContext format (ctx.text, ctx.chat.type, ctx.media.url)
  */
 
-import type { Message } from "@omnichat/core";
+import type { BaseContext } from "@omnichat/core";
+import { DISPLAY_LIMITS } from "../constants.js";
 
 // Bot configuration storage - keyed by bot ID
 const botConfigs = new Map<string, { username: string; id: string }>();
@@ -31,15 +34,14 @@ export function getBotConfig(botId: string) {
  * - Telegram: @botname anywhere in the text
  * - Discord: <@bot_id> anywhere in the text
  */
-export function isBotMentioned(message: Message, botId?: string): boolean {
-  if (!message.content.text) return false;
+export function isBotMentioned(ctx: BaseContext, botId?: string): boolean {
+  const text = ctx.text;
+  if (!text) return false;
 
   // If no bot ID provided, check all bots (for single-bot mode)
   const configsToCheck = botId
     ? [botConfigs.get(botId)].filter(Boolean)
     : Array.from(botConfigs.values());
-
-  const text = message.content.text;
 
   for (const config of configsToCheck) {
     if (!config) continue;
@@ -58,7 +60,7 @@ export function isBotMentioned(message: Message, botId?: string): boolean {
     }
   }
 
-  console.log(`🔍 No bot mention found in text: "${text.substring(0, 50)}..."`);
+  console.log(`🔍 No bot mention found in text: "${text.substring(0, DISPLAY_LIMITS.BOT_MENTION_PREVIEW_LENGTH)}..."`);
   console.log(`🔍 Checking against bot configs:`, configsToCheck.map(c => c?.username));
   return false;
 }
@@ -69,8 +71,8 @@ export function isBotMentioned(message: Message, botId?: string): boolean {
  * - Telegram: @botname
  * - Discord: <@bot_id>
  */
-export function cleanCommandText(message: Message, botId?: string): string {
-  const text = message.content.text ? message.content.text.trim() : "";
+export function cleanCommandText(ctx: BaseContext, botId?: string): string {
+  const text = ctx.text?.trim() || "";
   let cleaned = text;
 
   // If no bot ID provided, check all bots (for single-bot mode)
@@ -97,8 +99,8 @@ export function cleanCommandText(message: Message, botId?: string): string {
 /**
  * Check if message is a command (starts with /)
  */
-export function isCommand(message: Message): boolean {
-  const text = message.content.text?.trim();
+export function isCommand(ctx: BaseContext): boolean {
+  const text = ctx.text?.trim();
   return !!text && text.startsWith('/');
 }
 
@@ -107,23 +109,22 @@ export function isCommand(message: Message): boolean {
  * - Commands (starting with /): always process without @ mention
  * - Non-commands in groups: only process if bot is mentioned
  */
-export function shouldProcessInGroup(message: Message, botId?: string): boolean {
+export function shouldProcessInGroup(ctx: BaseContext, botId?: string): boolean {
   // In private chat, always process
-  if (message.to.type === "user") return true;
+  const chatType = ctx.chat?.type;
+  if (chatType === "private") return true;
 
   // Commands are always processed in groups (no @ needed)
-  if (isCommand(message)) return true;
+  if (isCommand(ctx)) return true;
 
   // Non-commands in groups: only process if bot is mentioned
-  return isBotMentioned(message, botId);
+  return isBotMentioned(ctx, botId);
 }
 
 /**
  * Check if message has media
  */
-export function hasMedia(message: Message): boolean {
-  return !!(
-    message.content.mediaUrl &&
-    message.content.mediaUrl.startsWith("http")
-  );
+export function hasMedia(ctx: BaseContext): boolean {
+  const mediaUrl = ctx.media?.url;
+  return !!(mediaUrl && mediaUrl.startsWith("http"));
 }

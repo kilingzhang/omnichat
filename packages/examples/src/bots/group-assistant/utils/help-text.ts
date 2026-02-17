@@ -3,6 +3,7 @@
  */
 
 import type { CommandRegistry } from "../types.js";
+import { DEFAULTS } from "../constants.js";
 
 /**
  * Generate help text from command registry
@@ -21,7 +22,7 @@ export function generateHelpText(commands: CommandRegistry): string {
   basicCommands.forEach(cmd => {
     const info = commands[cmd];
     if (info) {
-      lines.push(`   ${cmd.padEnd(10)} - ${info.description}`);
+      lines.push(`   ${cmd.padEnd(DEFAULTS.HELP_COMMAND_PADDING)} - ${info.description}`);
     }
   });
 
@@ -31,7 +32,7 @@ export function generateHelpText(commands: CommandRegistry): string {
   managementCommands.forEach(cmd => {
     const info = commands[cmd];
     if (info) {
-      lines.push(`   ${cmd.padEnd(10)} - ${info.description}`);
+      lines.push(`   ${cmd.padEnd(DEFAULTS.HELP_COMMAND_PADDING)} - ${info.description}`);
     }
   });
 
@@ -41,7 +42,7 @@ export function generateHelpText(commands: CommandRegistry): string {
   moderationCommands.forEach(cmd => {
     const info = commands[cmd];
     if (info) {
-      lines.push(`   ${cmd.padEnd(10)} - ${info.description}`);
+      lines.push(`   ${cmd.padEnd(DEFAULTS.HELP_COMMAND_PADDING)} - ${info.description}`);
     }
   });
 
@@ -52,7 +53,7 @@ export function generateHelpText(commands: CommandRegistry): string {
     const info = commands[cmd];
     if (info) {
       const usage = info.usage ? `\n      用法: ${info.usage}` : "";
-      lines.push(`   ${cmd.padEnd(10)} - ${info.description}${usage}`);
+      lines.push(`   ${cmd.padEnd(DEFAULTS.HELP_COMMAND_PADDING)} - ${info.description}${usage}`);
     }
   });
 
@@ -62,7 +63,7 @@ export function generateHelpText(commands: CommandRegistry): string {
   otherCommands.forEach(cmd => {
     const info = commands[cmd];
     if (info) {
-      lines.push(`   ${cmd.padEnd(10)} - ${info.description}`);
+      lines.push(`   ${cmd.padEnd(DEFAULTS.HELP_COMMAND_PADDING)} - ${info.description}`);
     }
   });
 
@@ -72,7 +73,7 @@ export function generateHelpText(commands: CommandRegistry): string {
   discordCommands.forEach(cmd => {
     const info = commands[cmd];
     if (info) {
-      lines.push(`   ${cmd.padEnd(10)} - ${info.description}`);
+      lines.push(`   ${cmd.padEnd(DEFAULTS.HELP_COMMAND_PADDING)} - ${info.description}`);
     }
   });
 

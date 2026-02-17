@@ -2,17 +2,38 @@
  * Universal Bot Manager
  * A multi-platform bot supporting Telegram, Discord, and more
  * Always uses multi-bot architecture (single bot is just an array of 1)
+ *
+ * Uses Context API for cleaner message handling
  */
 
-import { SDK, createAutoSaveMediaMiddleware, type ExtendedMessage, PLATFORMS, PLATFORM_NAMES, PLATFORM_ICONS, BOT_LIMITS } from "@omnichat/core";
+import { SDK, createAutoSaveMediaMiddleware, type BaseContext, PLATFORMS, PLATFORM_ICONS, BOT_LIMITS, DISCORD_LIMITS } from "@omnichat/core";
 import { TelegramAdapter } from "@omnichat/telegram";
 import { DiscordAdapter } from "@omnichat/discord";
-import type { Message, Adapter } from "@omnichat/core";
+import type { Adapter } from "@omnichat/core";
+import type { BotContext } from "./types.js";
 import { loadConfig } from "../../config.js";
 import { getCommands } from "./commands/index.js";
-import { cleanCommandText, shouldProcessInGroup, hasMedia, setBotConfig, isCommand } from "./utils/validators.js";
+import { cleanCommandText, shouldProcessInGroup, setBotConfig } from "./utils/validators.js";
 import { handleCallbackQuery } from "./handlers/callback-handler.js";
 import { handleKeyboardButtonClick } from "./handlers/keyboard-handler.js";
+import { DISPLAY_LIMITS, TIME_MS } from "./constants.js";
+
+// ============================================================================
+// Platform-Specific Adapter Types
+// ============================================================================
+
+/** Telegram bot instance interface */
+interface TelegramBot {
+  getMe(): Promise<{ username?: string }>;
+}
+
+/** Discord client interface */
+interface DiscordClient {
+  user: {
+    id: string;
+    username: string;
+  } | null;
+}
 
 // ============================================================================
 // Types
@@ -111,19 +132,26 @@ class UniversalBotManager {
       await sdk.init();
 
       // Get bot info and set username
-      const telegramAdapter = sdk.getAdapter(PLATFORMS.TELEGRAM) as any;
-      adapter = telegramAdapter;
+      const telegramAdapter = sdk.getAdapter(PLATFORMS.TELEGRAM);
+      adapter = telegramAdapter!;
 
-      if (telegramAdapter && telegramAdapter.bot) {
+      if (telegramAdapter) {
         try {
-          const botInfo = await telegramAdapter.bot.getMe();
-          if (botInfo && botInfo.username) {
-            botName = botInfo.username;
+          // Access underlying bot instance for platform-specific info
+          const bot = (telegramAdapter as unknown as { bot: TelegramBot }).bot;
+          if (bot) {
+            const botInfo = await bot.getMe();
+            if (botInfo?.username) {
+              botName = botInfo.username;
+            }
           }
         } catch (error) {
           console.warn(`⚠️  Could not fetch bot info for ${config.id}`);
         }
       }
+
+      // Register Telegram commands (for auto-complete menu)
+      await this.registerTelegramCommands(telegramAdapter);
     } else if (config.platform === PLATFORMS.DISCORD) {
       sdk = new SDK({
         adapters: {
@@ -141,12 +169,13 @@ class UniversalBotManager {
 
       await sdk.init();
 
-      adapter = sdk.getAdapter(PLATFORMS.DISCORD) as unknown as DiscordAdapter;
+      adapter = sdk.getAdapter(PLATFORMS.DISCORD)!;
 
       // Get bot username and ID from Discord
-      const discordAdapter = adapter as any;
-      if (discordAdapter && discordAdapter.client && discordAdapter.client.user) {
-        botName = discordAdapter.client.user.username;
+      // Access private properties for platform-specific info
+      const discordInternal = adapter as unknown as { client: DiscordClient; onInteraction?: (handler: (interaction: unknown) => Promise<void>) => void };
+      if (discordInternal.client?.user) {
+        botName = discordInternal.client.user.username;
       }
 
       // Create bot instance early so interaction handler can reference it
@@ -160,15 +189,15 @@ class UniversalBotManager {
 
       // Register interaction handler BEFORE registering commands
       // This ensures we can respond to interactions during command registration
-      if (discordAdapter && typeof discordAdapter.onInteraction === "function") {
-        discordAdapter.onInteraction(async (interaction: any) => {
+      if (typeof discordInternal.onInteraction === "function") {
+        discordInternal.onInteraction(async (interaction: unknown) => {
           await this.handleDiscordInteraction(interaction, botInstance);
         });
         console.log("✅ Discord interaction handler registered");
       }
 
       // Auto-register slash commands on startup
-      await this.registerDiscordCommands(discordAdapter);
+      await this.registerDiscordCommands(adapter as DiscordAdapter);
 
       // Store bot instance
       this.bots.set(config.id, botInstance);
@@ -193,13 +222,15 @@ class UniversalBotManager {
 
     // Set bot configuration for mention detection
     const discordBotId = config.platform === PLATFORMS.DISCORD
-      ? (adapter as any).client?.user?.id
+      ? (adapter as unknown as { client: DiscordClient }).client?.user?.id
       : undefined;
     setBotConfig(config.id, botName, discordBotId);
 
-    // Set up message handler
-    sdk.on(async (message: Message) => {
-      await this.handleMessage(message, botInstance);
+    // Set up context handler using Context API
+    sdk.onContext(async (ctx: BaseContext) => {
+      // Attach SDK to context for command handlers
+      (ctx as BotContext).sdk = botInstance.sdk;
+      await this.handleContext(ctx, botInstance);
     });
 
     const platformIcon = config.platform === PLATFORMS.DISCORD ? PLATFORM_ICONS[PLATFORMS.DISCORD] : PLATFORM_ICONS[PLATFORMS.TELEGRAM];
@@ -209,61 +240,58 @@ class UniversalBotManager {
   }
 
   /**
-   * Handle incoming message
+   * Handle incoming context (Context API)
    */
-  private async handleMessage(message: Message, botInstance: BotInstance): Promise<void> {
+  private async handleContext(ctx: BaseContext, botInstance: BotInstance): Promise<void> {
     this.messageCount++;
+
+    const message = ctx.message;
 
     console.log("━━━━━━━━━━━━━━━━━━━━━━");
     console.log(`📨 [${botInstance.id}] Message #${this.messageCount}`);
     console.log("━━━━━━━━━━━━━━━━━━━━━━");
     console.log("");
-    console.log("📥 Platform:", message.platform.toUpperCase());
+    console.log("📥 Platform:", ctx.platform.toUpperCase());
     console.log("🤖 Bot:", botInstance.name);
     console.log("🤖 Bot ID:", botInstance.id);
-    console.log("👤 From:", message.from.name || message.from.id);
-    console.log("👤 From ID:", message.from.id);
-    console.log("👥 To:", message.to.name || message.to.id || message.to.type);
-    console.log("👥 To ID:", message.to.id);
-    console.log("👥 To Type:", message.to.type);
-    console.log("📄 Type:", message.type);
-    console.log("📝 Content:", message.content.text || message.content.mediaUrl || message.content.stickerId || "[No content]");
-    console.log("🆔 Message ID:", message.messageId);
-    console.log("⏰ Time:", new Date(message.timestamp).toLocaleString());
+    console.log("👤 From:", ctx.from.name || ctx.from.id);
+    console.log("👤 From ID:", ctx.from.id);
+    console.log("👥 Chat ID:", ctx.chatId);
+    console.log("👥 Chat Type:", ctx.chat?.type || "unknown");
+    console.log("📄 Type:", message?.type || "unknown");
+    console.log("📝 Content:", ctx.text || ctx.media?.url || "[No content]");
+    console.log("🆔 Message ID:", ctx.messageId);
+    console.log("⏰ Time:", new Date(ctx.timestamp).toLocaleString());
 
-    if (message.replyTo) {
-      console.log("↩ Reply To:", message.replyTo.messageId);
-    }
-
-    if (message.thread) {
-      console.log("🧵 Thread:", message.thread.id);
+    if (ctx.isReply && ctx.replyToId) {
+      console.log("↩ Reply To:", ctx.replyToId);
     }
 
     // Check if media was saved
-    const msg = message as ExtendedMessage;
-    if (msg.mediaSaved) {
-      console.log("💾 Media Saved:", msg.storageKey);
+    const botCtx = ctx as BotContext;
+    if (botCtx.mediaSaved) {
+      console.log("💾 Media Saved:", botCtx.storageKey);
     }
 
     console.log("");
 
-    const text = message.content.text ? message.content.text.trim() : "";
-    const cleanText = cleanCommandText(message, botInstance.id);
+    const text = ctx.text ? ctx.text.trim() : "";
+    const cleanText = cleanCommandText(ctx, botInstance.id);
 
     console.log("🔤 Original text:", text || "[no text]");
     console.log("🔤 Cleaned text:", cleanText || "[no command]");
-    console.log("📦 Has Media:", hasMedia(message) ? "Yes" : "No");
+    console.log("📦 Has Media:", ctx.media ? "Yes" : "No");
     console.log("");
 
     // Handle callback queries (button clicks)
-    if (await handleCallbackQuery(message, botInstance.sdk)) {
+    if (await handleCallbackQuery(ctx)) {
       return;
     }
 
     try {
       // Debug: log message type and shouldProcessInGroup result
-      const shouldProcess = shouldProcessInGroup(message, botInstance.id);
-      console.log(`🔍 shouldProcessInGroup: ${shouldProcess} (to.type=${message.to.type}, isCommand=${isCommand(message)})`);
+      const shouldProcess = shouldProcessInGroup(ctx, botInstance.id);
+      console.log(`🔍 shouldProcessInGroup: ${shouldProcess} (chatType=${ctx.chat?.type}, isCommand=${text.startsWith("/")})`);
 
       // In groups: commands always processed, non-commands need @ mention
       if (!shouldProcess) {
@@ -273,14 +301,14 @@ class UniversalBotManager {
 
       // Auto-establish DM channel for Discord users on first interaction (on-demand)
       // This ensures the user can send DMs to the bot later without needing /dm first
-      if (message.platform === PLATFORMS.DISCORD && message.to.type !== "user") {
-        await this.ensureDMChannel(message.from.id, botInstance);
+      if (ctx.platform === PLATFORMS.DISCORD && ctx.chat?.type !== "private") {
+        await this.ensureDMChannel(ctx.from.id, botInstance);
       }
 
       // Send typing indicator before responding (Telegram only)
-      if (message.platform === PLATFORMS.TELEGRAM) {
+      if (ctx.platform === PLATFORMS.TELEGRAM) {
         try {
-          await botInstance.sdk.sendChatAction(message.platform, message.from.id, "typing");
+          await botInstance.sdk.sendChatAction(ctx.platform, ctx.from.id, "typing");
           await new Promise(resolve => setTimeout(resolve, BOT_LIMITS.TYPING_INDICATOR_DELAY_MS));
         } catch {
           // Ignore typing indicator errors
@@ -288,7 +316,7 @@ class UniversalBotManager {
       }
 
       // Handle custom keyboard buttons
-      if (await handleKeyboardButtonClick(message, botInstance.sdk)) {
+      if (await handleKeyboardButtonClick(ctx)) {
         return;
       }
 
@@ -296,55 +324,68 @@ class UniversalBotManager {
       if (cleanText.startsWith("/")) {
         if (this.commands[cleanText]) {
           console.log(`📤 Command: ${cleanText}`);
-          await this.commands[cleanText].handler(message, botInstance.sdk);
+          await this.commands[cleanText].handler(ctx);
         } else {
           const matchedCommand = Object.keys(this.commands).find(cmd => cleanText.startsWith(cmd + " "));
           if (matchedCommand) {
             console.log(`📤 Command: ${matchedCommand}`);
-            await this.commands[matchedCommand].handler(message, botInstance.sdk);
+            await this.commands[matchedCommand].handler(ctx);
           } else {
             console.log(`⚠️ Unknown command: ${cleanText}`);
-            await botInstance.sdk.send(message.platform, {
+            await ctx.reply({
               text: `❓ 未知命令: ${cleanText}\n\n发送 /help 查看所有可用命令`,
-            }, { to: message.to.id });
+            });
           }
         }
       } else {
         console.log("📤 Command: echo");
 
         // Echo the message back
-        if (message.content.mediaUrl) {
+        if (ctx.media?.url) {
           console.log("📎 Echoing media file...");
 
-          const storageKey = msg.storageKey;
+          const storageKey = botCtx.storageKey;
           let replyText = `Echo #${this.messageCount}`;
-          if (message.content.text) {
-            replyText += `: ${message.content.text}`;
+          if (ctx.text) {
+            replyText += `: ${ctx.text}`;
           }
 
           if (storageKey) {
             replyText += `\n\n💾 Saved: ${storageKey}`;
           }
 
-          await botInstance.sdk.send(message.platform, {
-            mediaUrl: message.content.mediaUrl,
-            mediaType: message.content.mediaType,
+          // Map platform media types to unified MediaType
+          const mapMediaType = (type: string): "image" | "video" | "audio" | "file" | "document" => {
+            switch (type) {
+              case "photo":
+              case "image":
+                return "image";
+              case "video":
+              case "animation":
+                return "video";
+              case "audio":
+              case "voice":
+                return "audio";
+              case "document":
+              case "file":
+              case "sticker":
+                return "document";
+              default:
+                return "document";
+            }
+          };
+
+          await ctx.reply({
+            mediaUrl: ctx.media.url,
+            mediaType: mapMediaType(ctx.media.type),
             text: replyText,
-          }, {
-            to: message.to.id,
-            replyToMessageId: message.messageId,
           });
 
           console.log("✅ Media echo sent");
         } else {
-          const reply = `[@${botInstance.name}] Echo #${this.messageCount}: ${message.content.text || "Got it!"}`;
+          const reply = `[@${botInstance.name}] Echo #${this.messageCount}: ${ctx.text || "Got it!"}`;
 
-          await botInstance.sdk.send(message.platform, {
-            text: reply,
-          }, {
-            to: message.to.id,
-            replyToMessageId: message.messageId,
-          });
+          await ctx.reply({ text: reply });
 
           console.log("✅ Echo sent");
         }
@@ -436,7 +477,7 @@ class UniversalBotManager {
               `💬 引用消息`,
               "",
               `👤 作者: ${targetMessage.author.username}`,
-              `📝 内容: ${targetMessage.content?.substring(0, 100) || "[媒体/嵌入]"}`,
+              `📝 内容: ${targetMessage.content?.substring(0, DISPLAY_LIMITS.MESSAGE_PREVIEW_LENGTH) || "[媒体/嵌入]"}`,
               `📅 时间: ${targetMessage.createdAt.toLocaleString()}`,
             ].join("\n"),
           });
@@ -445,7 +486,7 @@ class UniversalBotManager {
         if (commandName === "翻译消息") {
           await rawInteraction.deferReply();
           await rawInteraction.editReply({
-            content: `🌐 翻译功能开发中...\n\n原文: ${targetMessage.content?.substring(0, 200) || "[无文本]"}`,
+            content: `🌐 翻译功能开发中...\n\n原文: ${targetMessage.content?.substring(0, DISPLAY_LIMITS.TRANSLATION_PREVIEW_LENGTH) || "[无文本]"}`,
           });
           return;
         }
@@ -487,29 +528,54 @@ class UniversalBotManager {
 
         console.log("   Full command text:", fullCommandText);
 
-        // Create a synthetic message for the command handler
-        const syntheticMessage: Message = {
+        // Create a synthetic context for the command handler
+        const syntheticContext: any = {
           platform: PLATFORMS.DISCORD,
-          type: "text",
+          messageId: interaction.id,
+          chatId: interaction.channelId || interaction.user.id,
+          chat: {
+            id: interaction.channelId || interaction.user.id,
+            type: interaction.guildId ? "channel" : "private",
+          },
           from: {
             id: interaction.user.id,
             name: interaction.user.username,
-            type: "user",
           },
-          to: {
-            id: interaction.channelId || interaction.user.id,
-            type: interaction.guildId ? "channel" : "user",
-          },
-          content: {
-            text: fullCommandText,
-          },
-          messageId: interaction.id,
+          text: fullCommandText,
           timestamp: Date.now(),
-          raw: rawInteraction,
+          message: {
+            platform: PLATFORMS.DISCORD,
+            type: "text",
+            from: {
+              id: interaction.user.id,
+              name: interaction.user.username,
+              type: "user",
+            },
+            to: {
+              id: interaction.channelId || interaction.user.id,
+              type: interaction.guildId ? "channel" : "user",
+            },
+            content: {
+              text: fullCommandText,
+            },
+            messageId: interaction.id,
+            timestamp: Date.now(),
+            raw: rawInteraction,
+          },
+          sdk: botInstance.sdk,
+          reply: async (content: any) => {
+            if (!rawInteraction.replied && !rawInteraction.deferred) {
+              await rawInteraction.reply({ content: content.text, ephemeral: false });
+            } else if (rawInteraction.deferred) {
+              await rawInteraction.editReply({ content: content.text });
+            } else {
+              await rawInteraction.followUp({ content: content.text, ephemeral: false });
+            }
+          },
         };
 
         try {
-          await this.commands[botCommand].handler(syntheticMessage, botInstance.sdk);
+          await this.commands[botCommand].handler(syntheticContext);
 
           // Check if the command handler has responded via interaction
           // If not, we need to use editReply since we already deferred
@@ -574,8 +640,8 @@ class UniversalBotManager {
               .setStyle(Discord.TextInputStyle.Paragraph)
               .setPlaceholder("请详细描述你的反馈...")
               .setRequired(true)
-              .setMinLength(10)
-              .setMaxLength(500);
+              .setMinLength(DISCORD_LIMITS.MODAL_INPUT_MIN_LENGTH)
+              .setMaxLength(DISCORD_LIMITS.MODAL_INPUT_MAX_LENGTH);
 
             const firstActionRow = new Discord.ActionRowBuilder<typeof nameInput>().addComponents(nameInput);
             const secondActionRow = new Discord.ActionRowBuilder<typeof emailInput>().addComponents(emailInput);
@@ -593,30 +659,55 @@ class UniversalBotManager {
             });
           }
         } else {
-          // Create a synthetic callback message for the callback handler
-          const syntheticMessage: Message = {
+          // Create a synthetic context for the callback handler
+          const syntheticCallbackContext: any = {
             platform: PLATFORMS.DISCORD,
-            type: "callback",
+            messageId: interaction.id,
+            chatId: interaction.channelId || interaction.user.id,
+            chat: {
+              id: interaction.channelId || interaction.user.id,
+              type: interaction.guildId ? "channel" : "private",
+            },
             from: {
               id: interaction.user.id,
               name: interaction.user.username,
-              type: "user",
             },
-            to: {
-              id: interaction.channelId || interaction.user.id,
-              type: interaction.guildId ? "channel" : "user",
-            },
-            content: {
-              text: customId,
-            },
-            messageId: interaction.id,
+            text: customId,
             timestamp: Date.now(),
-            raw: rawInteraction,
+            message: {
+              platform: PLATFORMS.DISCORD,
+              type: "callback",
+              from: {
+                id: interaction.user.id,
+                name: interaction.user.username,
+                type: "user",
+              },
+              to: {
+                id: interaction.channelId || interaction.user.id,
+                type: interaction.guildId ? "channel" : "user",
+              },
+              content: {
+                text: customId,
+              },
+              messageId: interaction.id,
+              timestamp: Date.now(),
+              raw: rawInteraction,
+            },
+            sdk: botInstance.sdk,
+            reply: async (content: any) => {
+              if (!rawInteraction.replied && !rawInteraction.deferred) {
+                await rawInteraction.reply({ content: content.text, ephemeral: false });
+              } else if (rawInteraction.deferred) {
+                await rawInteraction.editReply({ content: content.text });
+              } else {
+                await rawInteraction.followUp({ content: content.text, ephemeral: false });
+              }
+            },
           };
 
           // Process through callback handler
           try {
-            await this.handleMessage(syntheticMessage, botInstance);
+            await handleCallbackQuery(syntheticCallbackContext);
           } catch (error: any) {
             console.error(`❌ Error handling button click:`, error);
             await rawInteraction.reply({
@@ -713,6 +804,65 @@ class UniversalBotManager {
   }
 
   /**
+   * Register Telegram commands (for auto-complete menu when typing "/")
+   */
+  private async registerTelegramCommands(telegramAdapter: any): Promise<void> {
+    if (!telegramAdapter || typeof telegramAdapter.registerCommands !== "function") {
+      console.log("⚠️  Telegram adapter does not support command registration");
+      return;
+    }
+
+    console.log("⚡ Registering Telegram commands...");
+
+    // Telegram commands: name (without /) and description
+    // These appear in the auto-complete menu when user types "/"
+    const commands = [
+      // Basic commands
+      { name: "start", description: "欢迎消息和使用指南" },
+      { name: "help", description: "显示所有可用命令" },
+      { name: "id", description: "获取 Chat ID 和 User ID" },
+      { name: "info", description: "查看消息和平台信息" },
+
+      // Group management
+      { name: "welcome", description: "设置欢迎消息 [管理员]" },
+      { name: "rules", description: "设置群组规则 [管理员]" },
+      { name: "announce", description: "发送群组公告 [管理员]" },
+      { name: "stats", description: "查看群组统计" },
+
+      // Moderation
+      { name: "warn", description: "警告成员 [管理员]" },
+      { name: "mute", description: "禁言成员 [管理员]" },
+      { name: "kick", description: "踢出成员 [管理员]" },
+      { name: "ban", description: "封禁成员 [管理员]" },
+
+      // Features
+      { name: "poll", description: "创建投票" },
+      { name: "note", description: "保存笔记" },
+      { name: "dm", description: "发起私聊测试" },
+      { name: "schedule", description: "定时消息" },
+
+      // Interactive
+      { name: "buttons", description: "测试交互按钮" },
+      { name: "keyboard", description: "显示自定义键盘" },
+      { name: "hide", description: "隐藏自定义键盘" },
+      { name: "selectmenu", description: "测试下拉菜单" },
+      { name: "embed", description: "测试嵌入消息" },
+      { name: "caps", description: "显示平台能力矩阵" },
+
+      // Advanced
+      { name: "advanced", description: "显示高级功能" },
+      { name: "inline", description: "测试内联查询" },
+    ];
+
+    try {
+      await telegramAdapter.registerCommands(commands);
+      console.log(`✅ Registered ${commands.length} Telegram commands`);
+    } catch (error: any) {
+      console.error("❌ Failed to register Telegram commands:", error.message);
+    }
+  }
+
+  /**
    * Register Discord slash commands automatically on startup
    */
   private async registerDiscordCommands(discordAdapter: any): Promise<void> {
@@ -805,14 +955,29 @@ class UniversalBotManager {
       return;
     }
 
-    const discordAdapter = botInstance.adapter as any;
-    if (!discordAdapter || !discordAdapter.client) {
+    // Access Discord client for DM channel creation
+    interface DiscordClientWithGuilds {
+      guilds: {
+        cache: {
+          values(): Iterable<{
+            members: {
+              cache: {
+                get(id: string): { user: { bot: boolean; createDM(): Promise<void> } } | undefined;
+              };
+            };
+          }>;
+        };
+      };
+    }
+
+    const discordInternal = botInstance.adapter as unknown as { client?: DiscordClientWithGuilds };
+    if (!discordInternal?.client) {
       return;
     }
 
     try {
       // Try to find the user in any shared guild and create DM channel
-      for (const [guildId, guild] of discordAdapter.client.guilds.cache) {
+      for (const guild of discordInternal.client.guilds.cache.values()) {
         const member = guild.members.cache.get(userId);
         if (member && !member.user.bot) {
           await member.user.createDM();
@@ -821,7 +986,7 @@ class UniversalBotManager {
           return;
         }
       }
-    } catch (error: any) {
+    } catch {
       // User may have DMs disabled, that's okay
     }
   }
@@ -858,7 +1023,7 @@ class UniversalBotManager {
     console.log("📊 Final Statistics:");
     console.log(`   Total Bots: ${stats.total}`);
     console.log(`   Total Messages: ${stats.messages}`);
-    console.log(`   Total Uptime: ${(stats.uptime / 1000).toFixed(1)}s`);
+    console.log(`   Total Uptime: ${(stats.uptime / TIME_MS.SECOND).toFixed(1)}s`);
     console.log("");
 
     for (const [id, bot] of this.bots.entries()) {

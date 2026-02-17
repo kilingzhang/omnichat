@@ -16,6 +16,8 @@ import type {
   AdministratorRights,
   WebhookInfo,
   BatchOperationResult,
+  UnifiedEmbed,
+  ChatInfo,
 } from "../models/message.js";
 import type { Capabilities } from "../models/capabilities.js";
 import type {
@@ -30,11 +32,111 @@ import type {
 } from "../models/unified-adapter.js";
 
 /**
- * Adapter configuration
+ * Adapter configuration base
  */
 export interface AdapterConfig {
   // Platform-specific configuration
   [key: string]: unknown;
+}
+
+/**
+ * Telegram adapter configuration
+ */
+export interface TelegramConfig extends AdapterConfig {
+  /** Bot token from @BotFather */
+  token: string;
+  /** Webhook URL (optional, for webhook mode) */
+  webhookUrl?: string;
+  /** Webhook port (optional) */
+  webhookPort?: number;
+  /** Polling timeout in seconds */
+  pollingTimeout?: number;
+  /** API base URL (for self-hosted bots) */
+  apiBaseUrl?: string;
+}
+
+/**
+ * Discord adapter configuration
+ */
+export interface DiscordConfig extends AdapterConfig {
+  /** Bot token */
+  token: string;
+  /** Application ID (for slash commands) */
+  applicationId?: string;
+  /** Public key (for interactions) */
+  publicKey?: string;
+  /** Intents to enable */
+  intents?: number;
+  /** Guild ID (for dev guild commands) */
+  devGuildId?: string;
+}
+
+/**
+ * Slack adapter configuration
+ */
+export interface SlackConfig extends AdapterConfig {
+  /** Bot token (xoxb-...) */
+  token: string;
+  /** Signing secret for request verification */
+  signingSecret: string;
+  /** App-level token (xapp-...) */
+  appToken?: string;
+  /** Socket mode (true for socket mode, false for HTTP) */
+  socketMode?: boolean;
+}
+
+/**
+ * WeChat adapter configuration
+ */
+export interface WeChatConfig extends AdapterConfig {
+  /** Corp ID (企业ID) */
+  corpId: string;
+  /** Agent ID */
+  agentId: string;
+  /** Agent secret */
+  agentSecret: string;
+  /** Token for callback */
+  token?: string;
+  /** Encoding AES key */
+  encodingAESKey?: string;
+}
+
+/**
+ * DingTalk adapter configuration
+ */
+export interface DingTalkConfig extends AdapterConfig {
+  /** App key */
+  appKey: string;
+  /** App secret */
+  appSecret: string;
+  /** Agent ID */
+  agentId?: string;
+}
+
+/**
+ * Feishu (Lark) adapter configuration
+ */
+export interface FeishuConfig extends AdapterConfig {
+  /** App ID */
+  appId: string;
+  /** App secret */
+  appSecret: string;
+  /** Encrypt key (for card callbacks) */
+  encryptKey?: string;
+  /** Verification token */
+  verificationToken?: string;
+}
+
+/**
+ * Platform config map for type-safe adapter initialization
+ */
+export interface PlatformConfigMap {
+  telegram: TelegramConfig;
+  discord: DiscordConfig;
+  slack: SlackConfig;
+  wechat: WeChatConfig;
+  dingtalk: DingTalkConfig;
+  feishu: FeishuConfig;
 }
 
 /**
@@ -53,6 +155,64 @@ export interface PollResult {
   pollId: string;
   messageId: string;
   channel: string;
+}
+
+/**
+ * File info for downloads
+ */
+export interface FileInfo {
+  id: string;
+  name?: string;
+  mimeType?: string;
+  size?: number;
+  url?: string;
+  expiresAt?: number;
+}
+
+/**
+ * File download options
+ */
+export interface DownloadOptions {
+  /** Local file path to save (optional, if not provided returns buffer) */
+  path?: string;
+  /** Timeout in milliseconds */
+  timeout?: number;
+}
+
+/**
+ * File download result
+ */
+export interface DownloadResult {
+  /** File info */
+  info: FileInfo;
+  /** File content as buffer (if path not provided) */
+  buffer?: Buffer;
+  /** Local file path (if path was provided) */
+  localPath?: string;
+}
+
+/**
+ * File upload options
+ */
+export interface UploadOptions {
+  /** File name */
+  name?: string;
+  /** MIME type */
+  mimeType?: string;
+  /** Caption for the file */
+  caption?: string;
+}
+
+/**
+ * File upload result
+ */
+export interface UploadResult {
+  /** File ID for future reference */
+  id: string;
+  /** File name */
+  name: string;
+  /** File size */
+  size: number;
 }
 
 /**
@@ -180,6 +340,15 @@ export interface InteractionAdapter extends Adapter {
    * Send a sticker
    */
   sendSticker?(target: string, stickerId: string, options?: SendOptions): Promise<SendResult>;
+
+  /**
+   * Send a unified embed message
+   * Works across Discord (native embed), Slack (Block Kit), and Telegram (formatted HTML)
+   * @param target - Target chat/channel ID
+   * @param embed - Unified embed object
+   * @param options - Optional send options
+   */
+  sendEmbed?(target: string, embed: UnifiedEmbed, options?: SendOptions): Promise<SendResult>;
 }
 
 /**
@@ -207,15 +376,43 @@ export interface DiscoveryAdapter extends Adapter {
   getMemberInfo?(chatId: string, userId: string): Promise<MemberInfo>;
 
   /**
-   * Get channel information
+   * Get unified chat information
+   * Works across all platforms with a consistent return type
+   * @param chatId - Chat/channel/group ID
    */
-  getChannelInfo?(channelId: string): Promise<{
-    id: string;
-    name: string;
-    type: "user" | "channel" | "group";
-    topic?: string;
-    memberCount?: number;
-  }>;
+  getChatInfo?(chatId: string): Promise<ChatInfo>;
+}
+
+/**
+ * Extended adapter interface with file capabilities
+ */
+export interface FileAdapter extends Adapter {
+  /**
+   * Download a file by file ID
+   * @param fileId - File ID to download
+   * @param options - Download options
+   */
+  downloadFile?(fileId: string, options?: DownloadOptions): Promise<DownloadResult>;
+
+  /**
+   * Get file info without downloading
+   * @param fileId - File ID
+   */
+  getFileInfo?(fileId: string): Promise<FileInfo>;
+
+  /**
+   * Get a temporary URL for a file
+   * @param fileId - File ID
+   */
+  getFileUrl?(fileId: string): Promise<string>;
+
+  /**
+   * Upload a file and get file ID
+   * @param target - Target chat/channel
+   * @param file - File buffer or path
+   * @param options - Upload options
+   */
+  uploadFile?(target: string, file: Buffer | string, options?: UploadOptions): Promise<UploadResult>;
 }
 
 /**

@@ -1,6 +1,6 @@
-import type { Message } from "../models/message.js";
-import type { ExtendedMessage } from "../models/extended-message.js";
-import type { Middleware } from "../core/sdk.js";
+import type { BaseContext, ExtendedContext } from "../context/types.js";
+import type { ContextMiddleware } from "./types.js";
+import type { FullAdapter } from "../core/adapter.js";
 import { PLATFORMS } from "../constants/platforms.js";
 import { Logger } from "../utils/logger.js";
 
@@ -30,39 +30,58 @@ export interface AutoSaveMediaConfig {
 }
 
 /**
+ * Adapter with optional downloadFileAsBuffer method
+ */
+interface AdapterWithDownload extends FullAdapter {
+  downloadFileAsBuffer?(url: string): Promise<Buffer>;
+}
+
+/**
+ * Context with SDK reference (set by SDK.handleIncomingMessage)
+ */
+interface ContextWithSDK extends ExtendedContext {
+  sdk?: {
+    getStorage(): { isConfigured(): boolean; save(key: string, data: Buffer, meta: Record<string, unknown>): Promise<string> };
+    getAdapter(platform: string): FullAdapter | undefined;
+  };
+}
+
+/**
  * Create middleware to automatically save media files
  */
-export function createAutoSaveMediaMiddleware(config: AutoSaveMediaConfig = {}): Middleware {
+export function createAutoSaveMediaMiddleware(config: AutoSaveMediaConfig = {}): ContextMiddleware {
   const {
     platforms = [PLATFORMS.TELEGRAM, PLATFORMS.DISCORD, "slack"],
     mediaTypes = ["image", "video", "audio", "file"],
     downloadFile = true,
   } = config;
 
-  return async (message: Message, next) => {
-    // Cast to extended message
-    const extended = message as ExtendedMessage;
+  return async (ctx: BaseContext, next: () => Promise<void>) => {
+    // Cast to extended context
+    const extCtx = ctx as ContextWithSDK;
 
     // Check if platform is enabled
-    if (!platforms.includes(extended.platform)) {
+    if (!platforms.includes(ctx.platform)) {
       return next();
     }
 
     // Check if message has media
-    if (!extended.content.mediaUrl || !extended.content.mediaType) {
+    const mediaUrl = ctx.media?.url;
+    const mediaType = ctx.media?.type;
+    if (!mediaUrl || !mediaType) {
       return next();
     }
 
     // Check if media type should be saved
-    if (!mediaTypes.includes(extended.content.mediaType)) {
+    if (!mediaTypes.includes(mediaType)) {
       return next();
     }
 
     try {
-      // Get SDK from extended message
-      const sdk = extended.sdk;
+      // Get SDK from context (if available)
+      const sdk = extCtx.sdk;
       if (!sdk) {
-        logger.debug("No SDK in message");
+        logger.debug("No SDK in context");
         return next();
       }
 
@@ -73,42 +92,42 @@ export function createAutoSaveMediaMiddleware(config: AutoSaveMediaConfig = {}):
       }
 
       // Download and save file
-      const adapter = sdk.getAdapter(extended.platform);
+      const adapter = sdk.getAdapter(ctx.platform) as AdapterWithDownload | undefined;
 
       // Check if adapter has download method
-      if (downloadFile && adapter && typeof (adapter as any).downloadFileAsBuffer === "function") {
-        logger.debug(`Downloading media: ${extended.content.mediaUrl} (${extended.content.mediaType})`);
+      if (downloadFile && adapter && typeof adapter.downloadFileAsBuffer === "function") {
+        logger.debug(`Downloading media: ${mediaUrl} (${mediaType})`);
 
-        const buffer = await (adapter as any).downloadFileAsBuffer(extended.content.mediaUrl);
+        const buffer = await adapter.downloadFileAsBuffer(mediaUrl);
 
         logger.debug(`Downloaded ${buffer.length} bytes`);
 
         // Generate file key
         const timestamp = Date.now();
         const randomStr = Math.random().toString(36).substring(2, 8);
-        const extension = getExtension(extended.content.mediaType);
+        const extension = getExtension(mediaType);
         const key = `${timestamp}_${randomStr}${extension}`;
 
         // Save to storage
         const savedPath = await storage.save(key, buffer, {
-          contentType: extended.content.mediaType,
-          platform: extended.platform,
-          messageId: extended.messageId,
-          userId: extended.from.id,
-          timestamp: extended.timestamp,
+          contentType: mediaType,
+          platform: ctx.platform,
+          messageId: ctx.messageId,
+          userId: ctx.from?.id,
+          timestamp: ctx.timestamp,
         });
 
-        // Attach storage info to message
-        extended.storagePath = savedPath;
-        extended.storageKey = key;
-        extended.mediaSaved = true;
+        // Attach storage info to context
+        extCtx.storagePath = savedPath;
+        extCtx.storageKey = key;
+        extCtx.mediaSaved = true;
 
         logger.info(`Saved media file: ${key} (${buffer.length} bytes)`);
       } else {
         logger.debug("Download method not available");
       }
-    } catch (error: any) {
-      logger.error(`Failed to save media file`, error);
+    } catch (error: unknown) {
+      logger.error(`Failed to save media file`, error as Error);
     }
 
     return next();

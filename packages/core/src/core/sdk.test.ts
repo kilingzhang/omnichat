@@ -3,6 +3,7 @@ import { SDK } from "./sdk.js";
 import { Adapter } from "./adapter.js";
 import { Capabilities, defaultCapabilities } from "../models/capabilities.js";
 import { Message } from "../models/message.js";
+import type { BaseContext } from "../context/types.js";
 
 /**
  * Mock adapter for testing
@@ -141,11 +142,11 @@ describe("SDK", () => {
   });
 
   describe("message callbacks", () => {
-    it("should call message callback", async () => {
+    it("should call context callback", async () => {
       await sdk.init();
 
       const callback = vi.fn();
-      sdk.on(callback);
+      sdk.onContext(callback);
 
       const mockAdapter = sdk.getAdapter("mock") as MockAdapter;
       const testMessage: Message = {
@@ -162,16 +163,19 @@ describe("SDK", () => {
 
       await new Promise<void>(resolve => setTimeout(resolve, 10));
 
-      expect(callback).toHaveBeenCalledWith(testMessage);
+      expect(callback).toHaveBeenCalled();
+      const ctx = callback.mock.calls[0][0] as BaseContext;
+      expect(ctx.text).toBe("Hello");
+      expect(ctx.from.id).toBe("user:123");
     });
 
-    it("should call multiple callbacks", async () => {
+    it("should call multiple context callbacks", async () => {
       await sdk.init();
 
       const callback1 = vi.fn();
       const callback2 = vi.fn();
-      sdk.on(callback1);
-      sdk.on(callback2);
+      sdk.onContext(callback1);
+      sdk.onContext(callback2);
 
       const mockAdapter = sdk.getAdapter("mock") as MockAdapter;
       const testMessage: Message = {
@@ -199,18 +203,18 @@ describe("SDK", () => {
 
       const middlewareOrder: string[] = [];
 
-      sdk.use(async (message, next) => {
+      sdk.use(async (_ctx, next) => {
         middlewareOrder.push("middleware1");
         await next();
       });
 
-      sdk.use(async (message, next) => {
+      sdk.use(async (_ctx, next) => {
         middlewareOrder.push("middleware2");
         await next();
       });
 
       const callback = vi.fn(() => middlewareOrder.push("callback"));
-      sdk.on(callback);
+      sdk.onContext(callback);
 
       const mockAdapter = sdk.getAdapter("mock") as MockAdapter;
       const testMessage: Message = {
@@ -234,9 +238,9 @@ describe("SDK", () => {
       await sdk.init();
 
       const callback = vi.fn();
-      sdk.on(callback);
+      sdk.onContext(callback);
 
-      sdk.use(async (message, next) => {
+      sdk.use(async (_ctx, _next) => {
         // Don't call next - intercept the message
       });
 

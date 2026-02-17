@@ -134,9 +134,6 @@ export interface PlatformSpecificOptions {
   telegram?: TelegramOptions;
   discord?: DiscordOptions;
   slack?: SlackOptions;
-  whatsapp?: WhatsAppOptions;
-  signal?: SignalOptions;
-  imessage?: iMessageOptions;
 }
 
 /**
@@ -174,32 +171,6 @@ export interface SlackOptions {
   unfurlLinks?: boolean;
   unfurlMedia?: boolean;
   blocks?: any[];
-}
-
-/**
- * WhatsApp-specific options
- */
-export interface WhatsAppOptions {
-  templateId?: string;
-  language?: string;
-  headerText?: string;
-  footerText?: string;
-  keyboard?: any;
-}
-
-/**
- * Signal-specific options
- */
-export interface SignalOptions {
-  storyReply?: boolean;
-}
-
-/**
- * iMessage-specific options
- */
-export interface iMessageOptions {
-  effect?: "slam" | "loud" | "gentle" | "invisibleInk";
-  balloonTypeId?: string;
 }
 
 /**
@@ -451,6 +422,11 @@ export interface AdapterTransformation<Result = any> {
 }
 
 /**
+ * Feature map type for type-safe feature access
+ */
+type FeatureMap = Record<string, boolean>;
+
+/**
  * Universal feature registry
  */
 export class UniversalFeatureRegistry {
@@ -470,7 +446,7 @@ export class UniversalFeatureRegistry {
     const matrix = this.featureMatrix.get(platform);
     if (!matrix) return false;
 
-    const features = matrix.features as any;
+    const features = matrix.features as FeatureMap;
     return features[feature] === true;
   }
 
@@ -493,7 +469,7 @@ export class UniversalFeatureRegistry {
   static getFeatureCapabilities(feature: string): FeatureCapability[] {
     const capabilities: FeatureCapability[] = [];
     for (const [platform, matrix] of this.featureMatrix.entries()) {
-      const features = matrix.features as any;
+      const features = matrix.features as FeatureMap;
       const supported = features[feature] === true;
 
       capabilities.push({
@@ -516,13 +492,9 @@ export class UniversalFeatureRegistry {
       slack: {
         inline: ["shortcuts", "slash_commands"],
       },
-      whatsapp: {
-        slash_commands: ["keyword_detection"],
-        buttons: ["list_messages"],
-      },
     };
 
-    return (alternatives as any)[platform]?.[feature] || [];
+    return alternatives[platform]?.[feature] || [];
   }
 
   private static getLimitations(platform: Platform, feature: string): string[] {

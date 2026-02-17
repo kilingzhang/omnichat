@@ -14,18 +14,38 @@ import type {
   ReplyReference,
   ThreadInfo,
   TargetType,
+  UnifiedEmbed,
+  ChatInfo,
 } from "@omnichat/core";
 import { Logger, LogLevel } from "@omnichat/core";
 
+/**
+ * Type for the TelegramBot constructor
+ */
+type TelegramBotConstructor = new (...args: unknown[]) => unknown;
+
+/**
+ * Import function type - can be mocked in tests
+ */
+type ImportTelegramBotFn = () => Promise<TelegramBotConstructor>;
+
 // Import function - can be mocked in tests
-let importTelegramBot: () => Promise<any> = async () => {
+let importTelegramBot: ImportTelegramBotFn = async () => {
   const { default: TelegramBot } = await import("node-telegram-bot-api");
-  return TelegramBot;
+  return TelegramBot as TelegramBotConstructor;
 };
+
+/**
+ * Global interface for test environment mocking
+ */
+interface TelegramTestGlobals {
+  __setImportTelegramBot?: (fn: ImportTelegramBotFn) => void;
+}
 
 // Expose mock function only in test environment (not part of public API)
 if (process.env.NODE_ENV === 'test' || process.env.VITEST === 'true') {
-  (globalThis as any).__setImportTelegramBot = (fn: () => Promise<any>) => {
+  const testGlobals = globalThis as typeof globalThis & TelegramTestGlobals;
+  testGlobals.__setImportTelegramBot = (fn: ImportTelegramBotFn) => {
     importTelegramBot = fn;
   };
 }
@@ -199,8 +219,13 @@ export class TelegramAdapter implements FullAdapter {
       this.bot.on("polling_error", this.boundPollingErrorHandler);
 
       this.logger.info("✅ Telegram bot initialized with polling:", this.config.polling !== false);
-    } catch (error: any) {
-      if ((error as any).code === "MODULE_NOT_FOUND") {
+    } catch (error: unknown) {
+      // Type guard for Node.js error with code property
+      const isNodeError = (err: unknown): err is { code: string } => {
+        return typeof err === 'object' && err !== null && 'code' in err;
+      };
+
+      if (isNodeError(error) && error.code === "MODULE_NOT_FOUND") {
         this.logger.warn("node-telegram-bot-api not installed. Install with: npm install node-telegram-bot-api");
         this.logger.warn("Creating mock adapter for development...");
         this.bot = null;
@@ -336,82 +361,69 @@ export class TelegramAdapter implements FullAdapter {
     }
   }
 
-  async reply(toMessageId: string, content: SendContent, options?: SendOptions): Promise<SendResult> {
-    const parts = toMessageId.split(":");
-    if (parts.length !== 2) {
-      throw new Error(`Invalid messageId format: ${toMessageId}. Expected format: chatId:messageId`);
-    }
-
-    const [chatId, messageId] = parts;
-
-    if (!chatId || !messageId) {
-      throw new Error(`Invalid messageId format: ${toMessageId}. Expected format: chatId:messageId`);
-    }
-
+  /**
+   * Reply to a specific message
+   * @param chatId - Chat/channel ID
+   * @param messageId - Message ID to reply to (pure numeric ID)
+   * @param content - Message content
+   * @param options - Optional send options
+   */
+  async reply(chatId: string, messageId: string, content: SendContent, options?: SendOptions): Promise<SendResult> {
     return this.send(chatId, content, {
       ...options,
       replyToMessageId: messageId,
     });
   }
 
-  async edit(messageId: string, newText: string, options?: SendOptions): Promise<SendResult> {
+  /**
+   * Edit a previously sent message
+   * @param chatId - Chat/channel ID
+   * @param messageId - Message ID (pure numeric ID)
+   * @param newText - New text content
+   * @param options - Optional send options
+   */
+  async edit(chatId: string, messageId: string, newText: string, options?: SendOptions): Promise<SendResult> {
     if (!this.bot) {
       throw new Error("Telegram bot not initialized");
-    }
-
-    const parts = messageId.split(":");
-    if (parts.length !== 2) {
-      throw new Error(`Invalid messageId format: ${messageId}. Expected format: chatId:messageId`);
-    }
-
-    const [chatId, msgId] = parts;
-
-    if (!chatId || !msgId) {
-      throw new Error(`Invalid messageId format: ${messageId}. Expected format: chatId:messageId`);
     }
 
     if (!newText) {
       throw new Error("New text is required for editing");
     }
 
-    const opts: any = {
+    const opts: Record<string, unknown> = {
       parse_mode: options?.parseMode === "markdown" ? "Markdown" : options?.parseMode === "html" ? "HTML" : undefined,
     };
 
     try {
-      const result: any = await this.bot.editMessageText(chatId, parseInt(msgId, 10), newText, opts);
+      const result: unknown = await this.bot.editMessageText(chatId, parseInt(messageId, 10), newText, opts);
+      const msgResult = result as { message_id?: number };
       return {
         platform: this.platform,
-        messageId: `${chatId}:${result.message_id}`,
+        messageId: `${chatId}:${msgResult.message_id ?? messageId}`,
         chatId: chatId,
         timestamp: Date.now(),
       };
     } catch (error) {
-      this.logger.error(`Failed to edit message ${msgId}:`, error);
+      this.logger.error(`Failed to edit message ${messageId}:`, error);
       throw error;
     }
   }
 
-  async delete(messageId: string): Promise<void> {
+  /**
+   * Delete a message
+   * @param chatId - Chat/channel ID
+   * @param messageId - Message ID (pure numeric ID)
+   */
+  async delete(chatId: string, messageId: string): Promise<void> {
     if (!this.bot) {
       throw new Error("Telegram bot not initialized");
     }
 
-    const parts = messageId.split(":");
-    if (parts.length !== 2) {
-      throw new Error(`Invalid messageId format: ${messageId}. Expected format: chatId:messageId`);
-    }
-
-    const [chatId, msgId] = parts;
-
-    if (!chatId || !msgId) {
-      throw new Error(`Invalid messageId format: ${messageId}. Expected format: chatId:messageId`);
-    }
-
     try {
-      await this.bot.deleteMessage(chatId, parseInt(msgId, 10));
+      await this.bot.deleteMessage(chatId, parseInt(messageId, 10));
     } catch (error) {
-      this.logger.error(`Failed to delete message ${msgId}:`, error);
+      this.logger.error(`Failed to delete message ${messageId}:`, error);
       throw error;
     }
   }
@@ -486,50 +498,49 @@ export class TelegramAdapter implements FullAdapter {
     }
   }
 
-  async addReaction(messageId: string, emoji: string): Promise<void> {
+  /**
+   * Add a reaction to a message
+   * @param chatId - Chat/channel ID
+   * @param messageId - Message ID (pure numeric ID)
+   * @param emoji - Reaction emoji
+   */
+  async addReaction(chatId: string, messageId: string, emoji: string): Promise<void> {
     if (!this.bot) {
       throw new Error("Telegram bot not initialized");
     }
 
-    const parts = messageId.split(":");
-    if (parts.length !== 2) {
-      throw new Error(`Invalid messageId format: ${messageId}. Expected format: chatId:messageId`);
-    }
-
-    const [chatId, msgId] = parts;
-
     try {
-      await this.bot.setMessageReaction(chatId, parseInt(msgId, 10), [
+      await this.bot.setMessageReaction(chatId, parseInt(messageId, 10), [
         { type: "emoji", emoji },
       ]);
-    } catch (error: any) {
+    } catch (error: unknown) {
       // If setMessageReaction is not available (older bot API version), log warning
-      if (error.response?.statusCode !== 400) {
-        this.logger.warn(`Failed to add reaction to message ${msgId}:`, error);
+      const err = error as { response?: { statusCode?: number } };
+      if (err.response?.statusCode !== 400) {
+        this.logger.warn(`Failed to add reaction to message ${messageId}:`, error);
       }
     }
   }
 
-  async removeReaction(messageId: string, emoji: string): Promise<void> {
+  /**
+   * Remove a reaction from a message
+   * @param chatId - Chat/channel ID
+   * @param messageId - Message ID (pure numeric ID)
+   * @param _emoji - Reaction emoji (unused in Telegram, removes all reactions)
+   */
+  async removeReaction(chatId: string, messageId: string, _emoji: string): Promise<void> {
     if (!this.bot) {
       throw new Error("Telegram bot not initialized");
     }
 
-    const parts = messageId.split(":");
-    if (parts.length !== 2) {
-      throw new Error(`Invalid messageId format: ${messageId}. Expected format: chatId:messageId`);
-    }
-
-    const [chatId, msgId] = parts;
-
     try {
-      // Send empty reaction array to remove all reactions, or specific reaction type
-      // To remove a specific reaction, we need to use the new reaction API
-      await this.bot.setMessageReaction(chatId, parseInt(msgId, 10), []);
-    } catch (error: any) {
+      // Send empty reaction array to remove all reactions
+      await this.bot.setMessageReaction(chatId, parseInt(messageId, 10), []);
+    } catch (error: unknown) {
       // Silently fail - reaction removal might not be critical
-      if (error.response?.statusCode !== 400) {
-        this.logger.warn(`Failed to remove reactions from message ${msgId}:`, error);
+      const err = error as { response?: { statusCode?: number } };
+      if (err.response?.statusCode !== 400) {
+        this.logger.warn(`Failed to remove reactions from message ${messageId}:`, error);
       }
     }
   }
@@ -551,6 +562,113 @@ export class TelegramAdapter implements FullAdapter {
       this.logger.error(`Failed to send sticker to ${target}:`, error);
       throw error;
     }
+  }
+
+  /**
+   * Send a unified embed message
+   * Telegram doesn't have native embeds, so we format as HTML message
+   */
+  async sendEmbed(target: string, embed: UnifiedEmbed, options?: SendOptions): Promise<SendResult> {
+    if (!this.bot) {
+      throw new Error("Telegram bot not initialized");
+    }
+
+    try {
+      // Convert UnifiedEmbed to Telegram HTML message
+      const htmlParts: string[] = [];
+
+      // Author
+      if (embed.author) {
+        if (embed.author.url) {
+          htmlParts.push(`<a href="${embed.author.url}">${this.escapeHtml(embed.author.name)}</a>`);
+        } else {
+          htmlParts.push(`<b>${this.escapeHtml(embed.author.name)}</b>`);
+        }
+      }
+
+      // Title
+      if (embed.title) {
+        if (embed.url) {
+          htmlParts.push(`\n<a href="${embed.url}"><b>${this.escapeHtml(embed.title)}</b></a>`);
+        } else {
+          htmlParts.push(`\n<b>${this.escapeHtml(embed.title)}</b>`);
+        }
+      }
+
+      // Description
+      if (embed.description) {
+        htmlParts.push(`\n${this.escapeHtml(embed.description)}`);
+      }
+
+      // Fields
+      if (embed.fields && embed.fields.length > 0) {
+        htmlParts.push("");
+        for (const field of embed.fields) {
+          htmlParts.push(`<b>${this.escapeHtml(field.name)}</b>`);
+          htmlParts.push(`${this.escapeHtml(field.value)}`);
+          htmlParts.push("");
+        }
+      }
+
+      // Image (send as separate photo if provided)
+      if (embed.image?.url) {
+        // Remove trailing newline and send as photo with caption
+        const caption = htmlParts.join("\n").trim();
+
+        const result = await this.bot.sendPhoto(target, embed.image.url, {
+          caption: caption || undefined,
+          parse_mode: "HTML",
+        });
+
+        return {
+          platform: this.platform,
+          messageId: `${target}:${result.message_id}`,
+          chatId: target,
+          timestamp: result.date * 1000,
+        };
+      }
+
+      // Thumbnail - append as inline image link (Telegram doesn't support inline images in text)
+      // We'll just include it as a link if no main image
+
+      // Footer
+      if (embed.footer) {
+        htmlParts.push(`\n<i>${this.escapeHtml(embed.footer.text)}</i>`);
+      }
+
+      // Timestamp
+      if (embed.timestamp) {
+        const date = typeof embed.timestamp === "string" ? new Date(embed.timestamp) : embed.timestamp;
+        htmlParts.push(`<i>${date.toLocaleString()}</i>`);
+      }
+
+      const text = htmlParts.join("\n").trim();
+
+      const result = await this.bot.sendMessage(target, {
+        text,
+        parse_mode: "HTML",
+      });
+
+      return {
+        platform: this.platform,
+        messageId: `${target}:${result.message_id}`,
+        chatId: target,
+        timestamp: result.date * 1000,
+      };
+    } catch (error) {
+      this.logger.error(`Failed to send embed to ${target}:`, error);
+      throw error;
+    }
+  }
+
+  /**
+   * Escape HTML special characters
+   */
+  private escapeHtml(text: string): string {
+    return text
+      .replace(/&/g, "&amp;")
+      .replace(/</g, "&lt;")
+      .replace(/>/g, "&gt;");
   }
 
   async sendWithEffect(target: string, text: string, effect: string, options?: SendOptions): Promise<SendResult> {
@@ -576,20 +694,26 @@ export class TelegramAdapter implements FullAdapter {
     }
   }
 
-  async setCommands(commands: Array<{ command: string; description: string }>): Promise<void> {
+  /**
+   * Register bot commands (unified API with Discord)
+   * This sets the command menu shown when typing "/" in Telegram
+   * @param commands - Array of commands with name and description
+   */
+  async registerCommands(commands: Array<{ name: string; description: string }>): Promise<void> {
     if (!this.bot) {
       throw new Error("Telegram bot not initialized");
     }
 
     try {
       const botCommands = commands.map((cmd) => ({
-        command: cmd.command,
+        command: cmd.name.replace(/^\//, ""), // Remove leading slash if present
         description: cmd.description,
       }));
 
       await this.bot.setMyCommands(botCommands);
+      this.logger.info(`✅ Registered ${botCommands.length} Telegram commands`);
     } catch (error) {
-      this.logger.error("Failed to set bot commands:", error);
+      this.logger.error("Failed to register bot commands:", error);
       throw error;
     }
   }
@@ -680,44 +804,218 @@ export class TelegramAdapter implements FullAdapter {
     }
   }
 
-  async downloadFile(messageId: string, path: string): Promise<void> {
+  /**
+   * Download a file by file ID (Unified FileAdapter interface)
+   * @param fileId - Telegram file ID
+   * @param options - Download options
+   */
+  async downloadFile(
+    fileId: string,
+    options?: import("@omnichat/core").DownloadOptions
+  ): Promise<import("@omnichat/core").DownloadResult> {
     if (!this.bot) {
       throw new Error("Telegram bot not initialized");
     }
 
-    const parts = messageId.split(":");
-    if (parts.length !== 2) {
-      throw new Error(`Invalid messageId format: ${messageId}. Expected format: chatId:messageId`);
-    }
-
-    const [chatId, msgId] = parts;
-
     try {
-      const fileLink = await this.bot.getFileLink(msgId);
+      this.logger.info(`📥 Getting file info for: ${fileId.substring(0, 20)}...`);
+
+      // Get file info from Telegram
+      const fileInfo = await this.bot.getFile(fileId);
+      const fileLink = await this.bot.getFileLink(fileId);
 
       if (!fileLink) {
         throw new Error("Failed to get file link");
       }
 
-      const fs = await import("fs");
-      const https = await import("https");
-      const file = fs.createWriteStream(path);
+      this.logger.info(`📥 File link: ${fileLink}`);
 
-      return new Promise((resolve, reject) => {
+      // Build file info
+      const info: import("@omnichat/core").FileInfo = {
+        id: fileInfo.file_id,
+        name: fileInfo.file_path?.split("/").pop(),
+        mimeType: this.getMimeTypeFromPath(fileInfo.file_path),
+        size: fileInfo.file_size,
+        url: fileLink,
+        expiresAt: Date.now() + 3600000, // Telegram file links expire in ~1 hour
+      };
+
+      // If path is provided, save to file
+      if (options?.path) {
+        const fs = await import("fs");
+        const https = await import("https");
+        const file = fs.createWriteStream(options.path);
+
+        await new Promise<void>((resolve, reject) => {
+          https.get(fileLink, (response: any) => {
+            if (response.statusCode !== 200) {
+              reject(new Error(`Failed to download file: ${response.statusCode}`));
+              return;
+            }
+            response.pipe(file)
+              .on("finish", () => resolve())
+              .on("error", reject);
+          });
+        });
+
+        return { info, localPath: options.path };
+      }
+
+      // Otherwise return buffer
+      const https = await import("https");
+      const buffer = await new Promise<Buffer>((resolve, reject) => {
         https.get(fileLink, (response: any) => {
           if (response.statusCode !== 200) {
             reject(new Error(`Failed to download file: ${response.statusCode}`));
             return;
           }
-          response.pipe(file)
-            .on("finish", () => resolve())
-            .on("error", reject);
+
+          const chunks: Buffer[] = [];
+          response.on("data", (chunk: Buffer) => chunks.push(chunk));
+          response.on("end", () => {
+            const buf = Buffer.concat(chunks);
+            this.logger.info(`📥 Downloaded ${buf.length} bytes`);
+            resolve(buf);
+          });
+          response.on("error", reject);
         });
       });
+
+      return { info, buffer };
     } catch (error) {
-      this.logger.error(`Failed to download file ${msgId}:`, error);
+      this.logger.error(`Failed to download file ${fileId}:`, error);
       throw error;
     }
+  }
+
+  /**
+   * Get file info without downloading (Unified FileAdapter interface)
+   * @param fileId - Telegram file ID
+   */
+  async getFileInfo(fileId: string): Promise<import("@omnichat/core").FileInfo> {
+    if (!this.bot) {
+      throw new Error("Telegram bot not initialized");
+    }
+
+    try {
+      const fileInfo = await this.bot.getFile(fileId);
+      const fileLink = await this.bot.getFileLink(fileId);
+
+      return {
+        id: fileInfo.file_id,
+        name: fileInfo.file_path?.split("/").pop(),
+        mimeType: this.getMimeTypeFromPath(fileInfo.file_path),
+        size: fileInfo.file_size,
+        url: fileLink,
+        expiresAt: Date.now() + 3600000,
+      };
+    } catch (error) {
+      this.logger.error(`Failed to get file info for ${fileId}:`, error);
+      throw error;
+    }
+  }
+
+  /**
+   * Get a temporary URL for a file (Unified FileAdapter interface)
+   * @param fileId - Telegram file ID
+   */
+  async getFileUrl(fileId: string): Promise<string> {
+    if (!this.bot) {
+      throw new Error("Telegram bot not initialized");
+    }
+
+    try {
+      return await this.bot.getFileLink(fileId);
+    } catch (error) {
+      this.logger.error(`Failed to get file URL for ${fileId}:`, error);
+      throw error;
+    }
+  }
+
+  /**
+   * Upload a file and get file ID (Unified FileAdapter interface)
+   * Note: Telegram doesn't have a separate "upload" API - files are sent directly to chats
+   * This method sends the file to a target chat and returns the resulting file_id
+   * @param target - Target chat ID
+   * @param file - File buffer or path
+   * @param options - Upload options
+   */
+  async uploadFile(
+    target: string,
+    file: Buffer | string,
+    options?: import("@omnichat/core").UploadOptions
+  ): Promise<import("@omnichat/core").UploadResult> {
+    if (!this.bot) {
+      throw new Error("Telegram bot not initialized");
+    }
+
+    try {
+      let result: any;
+
+      // Determine if file is buffer or path
+      const isBuffer = Buffer.isBuffer(file);
+
+      if (options?.mimeType?.startsWith("video/")) {
+        result = await this.bot.sendVideo(target, isBuffer ? file : await this.readFile(file), {
+          caption: options?.caption,
+        });
+      } else if (options?.mimeType?.startsWith("audio/")) {
+        result = await this.bot.sendAudio(target, isBuffer ? file : await this.readFile(file), {
+          caption: options?.caption,
+        });
+      } else {
+        // Default to document for other types
+        result = await this.bot.sendDocument(target, isBuffer ? file : await this.readFile(file), {
+          caption: options?.caption,
+        });
+      }
+
+      // Extract file_id from the result
+      const uploadedFile = result.document || result.video || result.audio || result.photo?.[0];
+
+      return {
+        id: uploadedFile.file_id,
+        name: options?.name || uploadedFile.file_name || "uploaded_file",
+        size: uploadedFile.file_size || 0,
+      };
+    } catch (error) {
+      this.logger.error(`Failed to upload file to ${target}:`, error);
+      throw error;
+    }
+  }
+
+  /**
+   * Helper: Read file from path
+   */
+  private async readFile(filePath: string): Promise<Buffer> {
+    const fs = await import("fs");
+    return fs.promises.readFile(filePath);
+  }
+
+  /**
+   * Helper: Get MIME type from file path
+   */
+  private getMimeTypeFromPath(filePath?: string): string | undefined {
+    if (!filePath) return undefined;
+
+    const ext = filePath.split(".").pop()?.toLowerCase();
+    const mimeTypes: Record<string, string> = {
+      jpg: "image/jpeg",
+      jpeg: "image/jpeg",
+      png: "image/png",
+      gif: "image/gif",
+      webp: "image/webp",
+      mp4: "video/mp4",
+      mov: "video/quicktime",
+      mp3: "audio/mpeg",
+      ogg: "audio/ogg",
+      pdf: "application/pdf",
+      doc: "application/msword",
+      docx: "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+      zip: "application/zip",
+    };
+
+    return mimeTypes[ext || ""];
   }
 
   /**
@@ -804,20 +1102,10 @@ export class TelegramAdapter implements FullAdapter {
   }
 
   /**
-   * Get chat information
+   * Get unified chat information
    * @param chatId - Chat ID or username (e.g., @channelusername)
-   * @returns Promise resolving to chat information
    */
-  async getChat(chatId: string): Promise<{
-    id: string;
-    name: string;
-    type: "user" | "channel" | "group";
-    topic?: string;
-    memberCount?: number;
-    username?: string;
-    description?: string;
-    inviteLink?: string;
-  }> {
+  async getChatInfo(chatId: string): Promise<ChatInfo> {
     if (!this.bot) {
       throw new Error("Telegram bot not initialized");
     }
@@ -825,14 +1113,45 @@ export class TelegramAdapter implements FullAdapter {
     try {
       const chatInfo = await this.bot.getChat(chatId);
 
+      // Determine chat type
+      let type: ChatInfo["type"];
+      switch (chatInfo.type) {
+        case "private":
+          type = "private";
+          break;
+        case "group":
+          type = "group";
+          break;
+        case "supergroup":
+          type = "supergroup";
+          break;
+        case "channel":
+          type = "channel";
+          break;
+        default:
+          type = "group";
+      }
+
+      // Try to get member count (only works for groups/channels)
+      let memberCount: number | undefined;
+      if (type !== "private") {
+        try {
+          memberCount = await this.bot.getChatMemberCount(chatId);
+        } catch {
+          // Ignore if we can't get member count
+        }
+      }
+
       return {
         id: chatInfo.id.toString(),
-        name: chatInfo.title || chatInfo.username || chatInfo.first_name || chatId,
-        type: chatInfo.type === "supergroup" || chatInfo.type === "group" ? "group" :
-              chatInfo.type === "channel" ? "channel" : "user",
+        title: chatInfo.title || chatInfo.username || chatInfo.first_name,
         username: chatInfo.username,
+        type,
         description: chatInfo.description,
-        inviteLink: chatInfo.invite_link,
+        memberCount,
+        // Telegram doesn't provide avatar URL directly for chats
+        avatar: undefined,
+        raw: chatInfo,
       };
     } catch (error) {
       this.logger.error(`Failed to get chat info for ${chatId}:`, error);
@@ -2081,8 +2400,8 @@ export class TelegramAdapter implements FullAdapter {
    */
   async createInvite(
     chatId: string,
-    options?: import("@omnichat/core").UnifiedInviteOptions
-  ): Promise<import("@omnichat/core").UnifiedInviteResult> {
+    options?: import("@omnichat/core").InviteOptions
+  ): Promise<import("@omnichat/core").InviteResult> {
     const telegramOptions: {
       name?: string;
       expireDate?: number;
@@ -2118,7 +2437,7 @@ export class TelegramAdapter implements FullAdapter {
    */
   async getInvites(
     chatId: string
-  ): Promise<import("@omnichat/core").UnifiedInviteResult[]> {
+  ): Promise<import("@omnichat/core").InviteResult[]> {
     // Telegram doesn't have a "list invites" API
     // We can only get the primary invite link
     try {
@@ -2139,7 +2458,7 @@ export class TelegramAdapter implements FullAdapter {
   async revokeInvite(
     chatId: string,
     inviteCode: string
-  ): Promise<import("@omnichat/core").UnifiedResult<void>> {
+  ): Promise<import("@omnichat/core").Result<void>> {
     try {
       // For Telegram, inviteCode is the full URL
       await this.revokeChatInviteLink(chatId, inviteCode.startsWith("https://") ? inviteCode : `https://t.me/+${inviteCode}`);
@@ -2155,8 +2474,8 @@ export class TelegramAdapter implements FullAdapter {
   async pinMessage(
     chatId: string,
     messageId: string,
-    options?: import("@omnichat/core").UnifiedPinOptions
-  ): Promise<import("@omnichat/core").UnifiedResult<void>> {
+    options?: import("@omnichat/core").PinOptions
+  ): Promise<import("@omnichat/core").Result<void>> {
     try {
       const unifiedMessageId = `${chatId}:${messageId}`;
       await this.pinChatMessage(unifiedMessageId, {
@@ -2174,7 +2493,7 @@ export class TelegramAdapter implements FullAdapter {
   async unpinMessage(
     chatId: string,
     messageId: string
-  ): Promise<import("@omnichat/core").UnifiedResult<void>> {
+  ): Promise<import("@omnichat/core").Result<void>> {
     try {
       const unifiedMessageId = `${chatId}:${messageId}`;
       await this.unpinChatMessage(unifiedMessageId);
@@ -2190,7 +2509,7 @@ export class TelegramAdapter implements FullAdapter {
   async getMemberInfo(
     chatId: string,
     userId: string
-  ): Promise<import("@omnichat/core").UnifiedMemberInfo> {
+  ): Promise<import("@omnichat/core").MemberInfo> {
     const member = await this.getChatMember(chatId, userId);
     return {
       id: member.id,
@@ -2213,7 +2532,7 @@ export class TelegramAdapter implements FullAdapter {
    */
   async getAdministrators(
     chatId: string
-  ): Promise<import("@omnichat/core").UnifiedMemberInfo[]> {
+  ): Promise<import("@omnichat/core").MemberInfo[]> {
     const admins = await this.getChatAdministrators(chatId);
     return admins.map((admin) => ({
       id: admin.id,
@@ -2230,8 +2549,8 @@ export class TelegramAdapter implements FullAdapter {
   async kick(
     chatId: string,
     userId: string,
-    options?: import("@omnichat/core").UnifiedModerationOptions
-  ): Promise<import("@omnichat/core").UnifiedResult<void>> {
+    options?: import("@omnichat/core").ModerationOptions
+  ): Promise<import("@omnichat/core").Result<void>> {
     try {
       // In Telegram, kick = ban (but user can rejoin if not banned)
       // We use ban with revokeMessages option
@@ -2253,8 +2572,8 @@ export class TelegramAdapter implements FullAdapter {
   async ban(
     chatId: string,
     userId: string,
-    options?: import("@omnichat/core").UnifiedModerationOptions
-  ): Promise<import("@omnichat/core").UnifiedResult<void>> {
+    options?: import("@omnichat/core").ModerationOptions
+  ): Promise<import("@omnichat/core").Result<void>> {
     try {
       await this.banChatMember(chatId, userId, {
         untilDate: options?.telegram?.untilDate,
@@ -2272,7 +2591,7 @@ export class TelegramAdapter implements FullAdapter {
   async unban(
     chatId: string,
     userId: string
-  ): Promise<import("@omnichat/core").UnifiedResult<void>> {
+  ): Promise<import("@omnichat/core").Result<void>> {
     try {
       await this.unbanChatMember(chatId, userId);
       return { success: true };
@@ -2287,8 +2606,8 @@ export class TelegramAdapter implements FullAdapter {
   async mute(
     chatId: string,
     userId: string,
-    options: import("@omnichat/core").UnifiedMuteOptions
-  ): Promise<import("@omnichat/core").UnifiedResult<void>> {
+    options: import("@omnichat/core").MuteOptions
+  ): Promise<import("@omnichat/core").Result<void>> {
     try {
       const untilDate = options.durationSeconds
         ? Math.floor(Date.now() / 1000) + options.durationSeconds
@@ -2327,7 +2646,7 @@ export class TelegramAdapter implements FullAdapter {
   async unmute(
     chatId: string,
     userId: string
-  ): Promise<import("@omnichat/core").UnifiedResult<void>> {
+  ): Promise<import("@omnichat/core").Result<void>> {
     try {
       // Restore full permissions
       const fullPermissions = {
@@ -2360,7 +2679,7 @@ export class TelegramAdapter implements FullAdapter {
   async setTitle(
     chatId: string,
     title: string
-  ): Promise<import("@omnichat/core").UnifiedResult<void>> {
+  ): Promise<import("@omnichat/core").Result<void>> {
     try {
       await this.setChatTitle(chatId, title);
       return { success: true };
@@ -2375,7 +2694,7 @@ export class TelegramAdapter implements FullAdapter {
   async setDescription(
     chatId: string,
     description: string
-  ): Promise<import("@omnichat/core").UnifiedResult<void>> {
+  ): Promise<import("@omnichat/core").Result<void>> {
     try {
       await this.setChatDescription(chatId, description || undefined);
       return { success: true };
@@ -2404,7 +2723,10 @@ export class TelegramAdapter implements FullAdapter {
     return url.split("/").pop() || url;
   }
 
-  private mapTelegramUserToParticipant(user: any): Participant {
+  /**
+   * Telegram user structure from API
+   */
+  private mapTelegramUserToParticipant(user: { id: number; first_name?: string; username?: string }): Participant {
     return {
       id: String(user.id),
       name: user.first_name || "Unknown",

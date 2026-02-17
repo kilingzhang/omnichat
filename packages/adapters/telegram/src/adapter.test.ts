@@ -3,7 +3,23 @@ import { TelegramAdapter } from "./adapter.js";
 
 // Type for the global test helper
 declare global {
-  const __setImportTelegramBot: (fn: () => Promise<any>) => void;
+  const __setImportTelegramBot: (fn: () => Promise<unknown>) => void;
+}
+
+/**
+ * Mock HTTP response interface for testing
+ */
+interface MockHttpResponse {
+  statusCode: number;
+  on: (event: string, handler: (data?: Buffer) => void) => void;
+}
+
+/**
+ * Incomplete poll input for testing validation
+ */
+interface IncompletePollInput {
+  question?: string;
+  options: string[];
 }
 
 // Mock factory - creates fresh mock bot instances
@@ -22,6 +38,7 @@ const createMockBot = () => ({
   editMessageText: vi.fn(),
   deleteMessage: vi.fn(),
   forwardMessage: vi.fn(),
+  getFile: vi.fn(),
   getFileLink: vi.fn(),
   setMyCommands: vi.fn(),
   sendChatAction: vi.fn(),
@@ -69,7 +86,8 @@ const createMockBot = () => ({
 describe("TelegramAdapter", () => {
   let adapter: TelegramAdapter;
   let mockBotInstance: ReturnType<typeof createMockBot>;
-  let MockTelegramBot: any;
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  let MockTelegramBot: new (token: string, options: Record<string, unknown>) => any;
 
   beforeEach(() => {
     // Create fresh mock instance for each test
@@ -79,7 +97,7 @@ describe("TelegramAdapter", () => {
     // Use class syntax to make it work with 'new' operator
     // Extend the mock with all methods from mockBotInstance
     MockTelegramBot = class {
-      constructor(token: string, options: any) {
+      constructor(_token: string, _options: Record<string, unknown>) {
         // Copy all properties and methods from mockBotInstance to this instance
         Object.assign(this, mockBotInstance);
       }
@@ -186,7 +204,7 @@ describe("TelegramAdapter", () => {
       await adapter.init({ apiToken: "test_token" });
     });
 
-    describe("getChat", () => {
+    describe("getChatInfo", () => {
       it("should get chat information successfully", async () => {
         mockBotInstance.getChat.mockResolvedValue({
           id: -100123456789,
@@ -196,17 +214,17 @@ describe("TelegramAdapter", () => {
           description: "Test description",
           invite_link: "https://t.me/+ABC123",
         });
+        // Mock getChatMemberCount to return a value
+        mockBotInstance.getChatMemberCount.mockResolvedValue(100);
 
-        const chatInfo = await adapter.getChat("@testgroup");
+        const chatInfo = await adapter.getChatInfo("@testgroup");
 
-        expect(chatInfo).toEqual({
-          id: "-100123456789",
-          name: "Test Group",
-          type: "group",
-          username: "testgroup",
-          description: "Test description",
-          inviteLink: "https://t.me/+ABC123",
-        });
+        expect(chatInfo.id).toBe("-100123456789");
+        expect(chatInfo.title).toBe("Test Group");
+        expect(chatInfo.type).toBe("supergroup");
+        expect(chatInfo.username).toBe("testgroup");
+        expect(chatInfo.description).toBe("Test description");
+        expect(chatInfo.memberCount).toBe(100);
         expect(mockBotInstance.getChat).toHaveBeenCalledWith("@testgroup");
       });
 
@@ -218,7 +236,7 @@ describe("TelegramAdapter", () => {
           username: "testchannel",
         });
 
-        const chatInfo = await adapter.getChat("@testchannel");
+        const chatInfo = await adapter.getChatInfo("@testchannel");
 
         expect(chatInfo.type).toBe("channel");
       });
@@ -231,16 +249,16 @@ describe("TelegramAdapter", () => {
           username: "john",
         });
 
-        const chatInfo = await adapter.getChat("123456789");
+        const chatInfo = await adapter.getChatInfo("123456789");
 
-        expect(chatInfo.type).toBe("user");
+        expect(chatInfo.type).toBe("private");
         // username takes priority over first_name
-        expect(chatInfo.name).toBe("john");
+        expect(chatInfo.title).toBe("john");
       });
 
       it("should throw error when bot is not initialized", async () => {
         const uninitializedAdapter = new TelegramAdapter();
-        await expect(uninitializedAdapter.getChat("@test")).rejects.toThrow(
+        await expect(uninitializedAdapter.getChatInfo("@test")).rejects.toThrow(
           "Telegram bot not initialized"
         );
       });
@@ -248,7 +266,7 @@ describe("TelegramAdapter", () => {
       it("should handle API errors", async () => {
         mockBotInstance.getChat.mockRejectedValue(new Error("Chat not found"));
 
-        await expect(adapter.getChat("@nonexistent")).rejects.toThrow("Chat not found");
+        await expect(adapter.getChatInfo("@nonexistent")).rejects.toThrow("Chat not found");
       });
     });
 
@@ -491,7 +509,8 @@ describe("TelegramAdapter", () => {
 
         await adapter.restrictChatMember("@testgroup", "123456789", {
           canSendMessages: false,
-          canSendMedia: false,
+          canSendPhotos: false,
+          canSendVideos: false,
         });
 
         expect(mockBotInstance.restrictChatMember).toHaveBeenCalled();
@@ -1355,7 +1374,7 @@ describe("TelegramAdapter", () => {
           chat: { id: -100123456789 },
         });
 
-        const result = await adapter.reply("-100123456789:100", { text: "Reply text" });
+        const result = await adapter.reply("-100123456789", "100", { text: "Reply text" });
 
         expect(result.messageId).toBe("-100123456789:200");
         expect(mockBotInstance.sendMessage).toHaveBeenCalledWith(
@@ -1365,13 +1384,9 @@ describe("TelegramAdapter", () => {
         );
       });
 
-      it("should throw error for invalid messageId format", async () => {
-        await expect(adapter.reply("invalid", { text: "test" })).rejects.toThrow("Invalid messageId format");
-      });
-
       it("should throw error when bot not initialized", async () => {
         const uninitializedAdapter = new TelegramAdapter();
-        await expect(uninitializedAdapter.reply("-100123456789:100", { text: "test" })).rejects.toThrow(
+        await expect(uninitializedAdapter.reply("-100123456789", "100", { text: "test" })).rejects.toThrow(
           "Telegram bot not initialized"
         );
       });
@@ -1384,23 +1399,19 @@ describe("TelegramAdapter", () => {
           date: Math.floor(Date.now() / 1000),
         });
 
-        const result = await adapter.edit("-100123456789:100", "Edited text");
+        const result = await adapter.edit("-100123456789", "100", "Edited text");
 
         expect(result.messageId).toBe("-100123456789:100");
         expect(mockBotInstance.editMessageText).toHaveBeenCalledWith("-100123456789", 100, "Edited text", expect.any(Object));
       });
 
-      it("should throw error for invalid messageId format", async () => {
-        await expect(adapter.edit("invalid", "new text")).rejects.toThrow("Invalid messageId format");
-      });
-
       it("should throw error when newText is empty", async () => {
-        await expect(adapter.edit("-100123456789:100", "")).rejects.toThrow("New text is required");
+        await expect(adapter.edit("-100123456789", "100", "")).rejects.toThrow("New text is required");
       });
 
       it("should throw error when bot not initialized", async () => {
         const uninitializedAdapter = new TelegramAdapter();
-        await expect(uninitializedAdapter.edit("-100123456789:100", "new text")).rejects.toThrow(
+        await expect(uninitializedAdapter.edit("-100123456789", "100", "new text")).rejects.toThrow(
           "Telegram bot not initialized"
         );
       });
@@ -1410,18 +1421,14 @@ describe("TelegramAdapter", () => {
       it("should delete message successfully", async () => {
         mockBotInstance.deleteMessage.mockResolvedValue(true);
 
-        await adapter.delete("-100123456789:100");
+        await adapter.delete("-100123456789", "100");
 
         expect(mockBotInstance.deleteMessage).toHaveBeenCalledWith("-100123456789", 100);
       });
 
-      it("should throw error for invalid messageId format", async () => {
-        await expect(adapter.delete("invalid")).rejects.toThrow("Invalid messageId format");
-      });
-
       it("should throw error when bot not initialized", async () => {
         const uninitializedAdapter = new TelegramAdapter();
-        await expect(uninitializedAdapter.delete("-100123456789:100")).rejects.toThrow(
+        await expect(uninitializedAdapter.delete("-100123456789", "100")).rejects.toThrow(
           "Telegram bot not initialized"
         );
       });
@@ -1465,7 +1472,8 @@ describe("TelegramAdapter", () => {
       });
 
       it("should throw error when question is missing", async () => {
-        await expect(adapter.sendPoll("-100123456789", { options: ["A", "B"] } as any)).rejects.toThrow(
+        const incompletePoll: IncompletePollInput = { options: ["A", "B"] };
+        await expect(adapter.sendPoll("-100123456789", incompletePoll as unknown as Parameters<typeof adapter.sendPoll>[1])).rejects.toThrow(
           "Poll must have a question"
         );
       });
@@ -1525,20 +1533,16 @@ describe("TelegramAdapter", () => {
       it("should add reaction successfully", async () => {
         mockBotInstance.setMessageReaction.mockResolvedValue(true);
 
-        await adapter.addReaction("-100123456789:100", "👍");
+        await adapter.addReaction("-100123456789", "100", "👍");
 
         expect(mockBotInstance.setMessageReaction).toHaveBeenCalledWith("-100123456789", 100, [
           { type: "emoji", emoji: "👍" },
         ]);
       });
 
-      it("should throw error for invalid messageId format", async () => {
-        await expect(adapter.addReaction("invalid", "👍")).rejects.toThrow("Invalid messageId format");
-      });
-
       it("should throw error when bot not initialized", async () => {
         const uninitializedAdapter = new TelegramAdapter();
-        await expect(uninitializedAdapter.addReaction("-100123456789:100", "👍")).rejects.toThrow(
+        await expect(uninitializedAdapter.addReaction("-100123456789", "100", "👍")).rejects.toThrow(
           "Telegram bot not initialized"
         );
       });
@@ -1548,13 +1552,9 @@ describe("TelegramAdapter", () => {
       it("should remove reaction successfully", async () => {
         mockBotInstance.setMessageReaction.mockResolvedValue(true);
 
-        await adapter.removeReaction("-100123456789:100", "👍");
+        await adapter.removeReaction("-100123456789", "100", "👍");
 
         expect(mockBotInstance.setMessageReaction).toHaveBeenCalledWith("-100123456789", 100, []);
-      });
-
-      it("should throw error for invalid messageId format", async () => {
-        await expect(adapter.removeReaction("invalid", "👍")).rejects.toThrow("Invalid messageId format");
       });
     });
 
@@ -1604,13 +1604,13 @@ describe("TelegramAdapter", () => {
       });
     });
 
-    describe("setCommands", () => {
-      it("should set bot commands successfully", async () => {
+    describe("registerCommands", () => {
+      it("should register bot commands successfully", async () => {
         mockBotInstance.setMyCommands.mockResolvedValue(true);
 
-        await adapter.setCommands([
-          { command: "start", description: "Start the bot" },
-          { command: "help", description: "Show help" },
+        await adapter.registerCommands([
+          { name: "start", description: "Start the bot" },
+          { name: "help", description: "Show help" },
         ]);
 
         expect(mockBotInstance.setMyCommands).toHaveBeenCalledWith([
@@ -1621,7 +1621,7 @@ describe("TelegramAdapter", () => {
 
       it("should throw error when bot not initialized", async () => {
         const uninitializedAdapter = new TelegramAdapter();
-        await expect(uninitializedAdapter.setCommands([])).rejects.toThrow("Telegram bot not initialized");
+        await expect(uninitializedAdapter.registerCommands([])).rejects.toThrow("Telegram bot not initialized");
       });
     });
 
@@ -1748,10 +1748,10 @@ describe("TelegramAdapter", () => {
         // Mock https.get
         const mockChunk = Buffer.from("fake image data");
         const originalGet = require("https").get;
-        require("https").get = vi.fn((url: string, callback: (res: any) => void) => {
-          const mockResponse = {
+        require("https").get = vi.fn((_url: string, callback: (res: MockHttpResponse) => void) => {
+          const mockResponse: MockHttpResponse = {
             statusCode: 200,
-            on: (event: string, handler: (data?: any) => void) => {
+            on: (event: string, handler: (data?: Buffer) => void) => {
               if (event === "data") {
                 handler(mockChunk);
               } else if (event === "end") {
@@ -1776,6 +1776,190 @@ describe("TelegramAdapter", () => {
         await expect(uninitializedAdapter.downloadFileAsBuffer("file123")).rejects.toThrow(
           "Telegram bot not initialized"
         );
+      });
+    });
+
+    describe("FileAdapter Interface Methods", () => {
+      describe("downloadFile", () => {
+        it("should download file and return buffer", async () => {
+          mockBotInstance.getFile.mockResolvedValue({
+            file_id: "file123",
+            file_path: "photos/file.jpg",
+            file_size: 12345,
+          });
+          mockBotInstance.getFileLink.mockResolvedValue("https://api.telegram.org/file/bot123/photos/file.jpg");
+
+          const mockChunk = Buffer.from("fake image data");
+          const originalGet = require("https").get;
+          require("https").get = vi.fn((_url: string, callback: (res: MockHttpResponse) => void) => {
+            const mockResponse: MockHttpResponse = {
+              statusCode: 200,
+              on: (event: string, handler: (data?: Buffer) => void) => {
+                if (event === "data") handler(mockChunk);
+                else if (event === "end") handler();
+              },
+            };
+            callback(mockResponse);
+            return { on: vi.fn() };
+          });
+
+          const result = await adapter.downloadFile("file123");
+
+          expect(result.info.id).toBe("file123");
+          expect(result.info.size).toBe(12345);
+          expect(result.buffer).toBeInstanceOf(Buffer);
+          expect(result.buffer?.toString()).toBe("fake image data");
+
+          require("https").get = originalGet;
+        });
+
+        it("should include file path info in result", async () => {
+          mockBotInstance.getFile.mockResolvedValue({
+            file_id: "file123",
+            file_path: "photos/file.jpg",
+            file_size: 12345,
+          });
+          mockBotInstance.getFileLink.mockResolvedValue("https://api.telegram.org/file/bot123/photos/file.jpg");
+
+          const mockChunk = Buffer.from("fake image data");
+          const originalGet = require("https").get;
+          require("https").get = vi.fn((_url: string, callback: (res: MockHttpResponse) => void) => {
+            const mockResponse: MockHttpResponse = {
+              statusCode: 200,
+              on: (event: string, handler: (data?: Buffer) => void) => {
+                if (event === "data") handler(mockChunk);
+                else if (event === "end") handler();
+              },
+            };
+            callback(mockResponse);
+            return { on: vi.fn() };
+          });
+
+          const result = await adapter.downloadFile("file123");
+
+          // Verify file info is correct
+          expect(result.info.id).toBe("file123");
+          expect(result.info.name).toBe("file.jpg");
+          expect(result.info.size).toBe(12345);
+          expect(result.info.mimeType).toBe("image/jpeg");
+          expect(result.buffer).toBeInstanceOf(Buffer);
+
+          require("https").get = originalGet;
+        });
+
+        it("should throw error when bot not initialized", async () => {
+          const uninitializedAdapter = new TelegramAdapter();
+          await expect(uninitializedAdapter.downloadFile("file123")).rejects.toThrow(
+            "Telegram bot not initialized"
+          );
+        });
+      });
+
+      describe("getFileInfo", () => {
+        it("should get file info without downloading", async () => {
+          mockBotInstance.getFile.mockResolvedValue({
+            file_id: "file123",
+            file_path: "photos/file.jpg",
+            file_size: 12345,
+          });
+          mockBotInstance.getFileLink.mockResolvedValue("https://api.telegram.org/file/bot123/photos/file.jpg");
+
+          const result = await adapter.getFileInfo("file123");
+
+          expect(result.id).toBe("file123");
+          expect(result.name).toBe("file.jpg");
+          expect(result.size).toBe(12345);
+          expect(result.mimeType).toBe("image/jpeg");
+        });
+
+        it("should throw error when bot not initialized", async () => {
+          const uninitializedAdapter = new TelegramAdapter();
+          await expect(uninitializedAdapter.getFileInfo("file123")).rejects.toThrow(
+            "Telegram bot not initialized"
+          );
+        });
+      });
+
+      describe("getFileUrl", () => {
+        it("should get file URL", async () => {
+          mockBotInstance.getFileLink.mockResolvedValue("https://api.telegram.org/file/bot123/photos/file.jpg");
+
+          const result = await adapter.getFileUrl("file123");
+
+          expect(result).toBe("https://api.telegram.org/file/bot123/photos/file.jpg");
+        });
+
+        it("should throw error when bot not initialized", async () => {
+          const uninitializedAdapter = new TelegramAdapter();
+          await expect(uninitializedAdapter.getFileUrl("file123")).rejects.toThrow(
+            "Telegram bot not initialized"
+          );
+        });
+      });
+
+      describe("uploadFile", () => {
+        it("should upload document and return file info", async () => {
+          mockBotInstance.sendDocument.mockResolvedValue({
+            document: {
+              file_id: "uploaded_file_123",
+              file_name: "test.pdf",
+              file_size: 54321,
+            },
+          });
+
+          const result = await adapter.uploadFile("-100123456789", Buffer.from("test content"), {
+            name: "test.pdf",
+            mimeType: "application/pdf",
+            caption: "Test file",
+          });
+
+          expect(result.id).toBe("uploaded_file_123");
+          expect(result.name).toBe("test.pdf");
+          expect(result.size).toBe(54321);
+        });
+
+        it("should upload video when mimeType is video", async () => {
+          mockBotInstance.sendVideo.mockResolvedValue({
+            video: {
+              file_id: "uploaded_video_123",
+              file_name: "test.mp4",
+              file_size: 123456,
+            },
+          });
+
+          const result = await adapter.uploadFile("-100123456789", Buffer.from("video content"), {
+            name: "test.mp4",
+            mimeType: "video/mp4",
+          });
+
+          expect(result.id).toBe("uploaded_video_123");
+          expect(mockBotInstance.sendVideo).toHaveBeenCalled();
+        });
+
+        it("should upload audio when mimeType is audio", async () => {
+          mockBotInstance.sendAudio.mockResolvedValue({
+            audio: {
+              file_id: "uploaded_audio_123",
+              file_name: "test.mp3",
+              file_size: 65432,
+            },
+          });
+
+          const result = await adapter.uploadFile("-100123456789", Buffer.from("audio content"), {
+            name: "test.mp3",
+            mimeType: "audio/mpeg",
+          });
+
+          expect(result.id).toBe("uploaded_audio_123");
+          expect(mockBotInstance.sendAudio).toHaveBeenCalled();
+        });
+
+        it("should throw error when bot not initialized", async () => {
+          const uninitializedAdapter = new TelegramAdapter();
+          await expect(
+            uninitializedAdapter.uploadFile("-100123456789", Buffer.from("test"))
+          ).rejects.toThrow("Telegram bot not initialized");
+        });
       });
     });
   });

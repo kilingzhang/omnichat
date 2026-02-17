@@ -124,8 +124,7 @@ describe("BaseAdapter", () => {
 
   describe("requireInitialized", () => {
     it("should throw if not initialized", () => {
-      expect(() => adapter["requireInitialized"]()).toThrow(ConfigurationError);
-      expect(() => adapter["requireInitialized"]()).toThrow("has not been initialized");
+      expect(() => adapter["requireInitialized"]()).toThrow("not initialized");
     });
 
     it("should not throw if initialized", async () => {
@@ -136,7 +135,7 @@ describe("BaseAdapter", () => {
 
   describe("send", () => {
     it("should throw if not initialized", async () => {
-      await expect(adapter.send("target", { text: "hello" })).rejects.toThrow("has not been initialized");
+      await expect(adapter.send("target", { text: "hello" })).rejects.toThrow("not initialized");
     });
 
     it("should return SendResult if initialized", async () => {

@@ -5,10 +5,11 @@
 
 import type { CommandHandler } from "../types.js";
 import { generateHelpText } from "../utils/help-text.js";
+import { getCommands } from "./index.js";
 
 export const startCommand: CommandHandler = {
   description: "欢迎消息和使用指南",
-  handler: async (message, sdk) => {
+  handler: async (ctx) => {
     const welcomeText = [
       "👋 欢迎使用群组助手！",
       "",
@@ -42,73 +43,73 @@ export const startCommand: CommandHandler = {
       "💡 发送 /help 查看所有命令的详细说明",
     ].join("\n");
 
-    await sdk.send(message.platform, { text: welcomeText }, { to: message.to.id });
+    await ctx.reply({ text: welcomeText });
     console.log("✅ Welcome message sent");
   },
 };
 
 export const helpCommand: CommandHandler = {
   description: "显示所有可用命令",
-  handler: async (message, sdk) => {
-    const { getCommands } = await import("./index.js");
+  handler: async (ctx) => {
     const helpText = generateHelpText(getCommands());
-    await sdk.send(message.platform, { text: helpText }, { to: message.to.id });
+    await ctx.reply({ text: helpText });
     console.log("✅ Help message sent");
   },
 };
 
 export const idCommand: CommandHandler = {
   description: "获取 Chat ID 和 User ID（用于测试）",
-  handler: async (message, sdk) => {
+  handler: async (ctx) => {
     console.log("📤 Command: /id");
     console.log("━━━━━━━━━━━━━━━━━━━━━━");
-    console.log("🆔 IDs for testing:");
+    console.log("�� IDs for testing:");
 
-    const platform = message.platform.toUpperCase();
-    const isPrivateChat = message.to.type === "user";
+    const platform = ctx.platform.toUpperCase();
+    const chatType = ctx.chat?.type || "private";
+    const isPrivateChat = chatType === "private";
 
     if (isPrivateChat) {
       // Private chat: chat ID is the same as user ID
       console.log("   Platform:", platform);
       console.log("   Chat Type: Private (Direct Message)");
-      console.log("   Chat ID/User ID:", message.from.id);
+      console.log("   Chat ID/User ID:", ctx.from.id);
       console.log("━━━━━━━━━━━━━━━━━━━━━━");
 
       const idInfo = [
         `🆔 Chat & User IDs (${platform})`,
         "",
         "📝 Chat Type: Private (Direct Message)",
-        `👤 Your ID: ${message.from.id}`,
+        `👤 Your ID: ${ctx.from.id}`,
         "",
         "💡 For integration tests, use:",
-        `   ${platform}_CHAT_ID=${message.from.id}`,
-        `   ${platform}_USER_ID=${message.from.id}`,
+        `   ${platform}_CHAT_ID=${ctx.from.id}`,
+        `   ${platform}_USER_ID=${ctx.from.id}`,
         "",
         "⚠️ Note: In private chats, Chat ID = User ID",
       ];
 
-      await sdk.send(message.platform, { text: idInfo.join("\n") }, { to: message.to.id });
+      await ctx.reply({ text: idInfo.join("\n") });
     } else {
       // Group/Channel chat
       console.log("   Platform:", platform);
-      console.log("   Chat Type:", message.to.type);
-      console.log("   Chat ID:", message.to.id);
-      console.log("   User ID:", message.from.id);
+      console.log("   Chat Type:", chatType);
+      console.log("   Chat ID:", ctx.chatId);
+      console.log("   User ID:", ctx.from.id);
       console.log("━━━━━━━━━━━━━━━━━━━━━━");
 
       const idInfo = [
         `🆔 Chat & User IDs (${platform})`,
         "",
-        `👥 Chat ID: ${message.to.id}`,
-        `👤 User ID: ${message.from.id}`,
-        `📝 Chat Type: ${message.to.type}`,
+        `👥 Chat ID: ${ctx.chatId}`,
+        `👤 User ID: ${ctx.from.id}`,
+        `📝 Chat Type: ${chatType}`,
         "",
         "💡 Copy these for integration tests:",
-        `   ${platform}_CHAT_ID=${message.to.id}`,
-        `   ${platform}_USER_ID=${message.from.id}`,
+        `   ${platform}_CHAT_ID=${ctx.chatId}`,
+        `   ${platform}_USER_ID=${ctx.from.id}`,
       ];
 
-      await sdk.send(message.platform, { text: idInfo.join("\n") }, { to: message.to.id });
+      await ctx.reply({ text: idInfo.join("\n") });
     }
 
     console.log("✅ ID info sent");

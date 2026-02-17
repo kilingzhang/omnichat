@@ -1,7 +1,7 @@
 /**
  * Platform identifiers
  */
-export type Platform = "telegram" | "discord" | "whatsapp" | "signal" | "slack" | "imessage" | string;
+export type Platform = "telegram" | "discord" | "slack" | string;
 
 /**
  * Message types
@@ -36,6 +36,93 @@ export type TargetType = "user" | "channel" | "group" | "dm";
 export interface Button {
   text: string;
   data: string; // callback data
+}
+
+/**
+ * Unified Embed field
+ */
+export interface EmbedField {
+  name: string;
+  value: string;
+  inline?: boolean;
+}
+
+/**
+ * Unified Embed footer
+ */
+export interface EmbedFooter {
+  text: string;
+  iconUrl?: string;
+}
+
+/**
+ * Unified Embed author
+ */
+export interface EmbedAuthor {
+  name: string;
+  url?: string;
+  iconUrl?: string;
+}
+
+/**
+ * Unified Embed image
+ */
+export interface EmbedImage {
+  url: string;
+  width?: number;
+  height?: number;
+}
+
+/**
+ * Unified Embed definition - works across Discord, Slack, and can be adapted for Telegram
+ */
+export interface UnifiedEmbed {
+  /** Embed title */
+  title?: string;
+  /** Embed description (main content) */
+  description?: string;
+  /** Embed URL (clickable title) */
+  url?: string;
+  /** Embed color (hex number or color name) */
+  color?: number | string;
+  /** Embed timestamp (ISO string or Date) */
+  timestamp?: string | Date;
+  /** Embed footer */
+  footer?: EmbedFooter;
+  /** Embed author */
+  author?: EmbedAuthor;
+  /** Embed thumbnail (small image on right side) */
+  thumbnail?: EmbedImage;
+  /** Embed image (large image at bottom) */
+  image?: EmbedImage;
+  /** Embed fields */
+  fields?: EmbedField[];
+}
+
+/**
+ * Unified Chat Info - works across all platforms
+ */
+export interface ChatInfo {
+  /** Chat ID */
+  id: string;
+  /** Chat title/name */
+  title?: string;
+  /** Chat username (for public chats) */
+  username?: string;
+  /** Chat type */
+  type: "private" | "group" | "channel" | "supergroup";
+  /** Chat description/bio */
+  description?: string;
+  /** Member count (-1 if not available) */
+  memberCount?: number;
+  /** Chat avatar/photo URL */
+  avatar?: string;
+  /** Whether the bot is admin in this chat */
+  isBotAdmin?: boolean;
+  /** Chat owner ID (if available) */
+  ownerId?: string;
+  /** Platform-specific raw data */
+  raw?: unknown;
 }
 
 /**

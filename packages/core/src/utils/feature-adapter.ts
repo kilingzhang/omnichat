@@ -395,111 +395,6 @@ export class SlackButtonAdapter extends BaseFeatureAdapter<
 }
 
 /**
- * Button adapter for WhatsApp
- */
-export class WhatsAppButtonAdapter extends BaseFeatureAdapter<
-  UniversalComponent,
-  any
-> {
-  constructor() {
-    super("whatsapp");
-  }
-
-  transform(component: UniversalComponent): AdapterTransformation<any> {
-    try {
-      let button: any;
-
-      switch (component.type) {
-        case "button":
-          // WhatsApp supports reply buttons and call-to-action buttons
-          if (component.url) {
-            button = {
-              type: "call_to_action",
-              text: component.label,
-              url: component.url,
-            };
-          } else {
-            button = {
-              type: "reply",
-              reply: {
-                id: component.id,
-                title: component.label,
-              },
-            };
-          }
-          break;
-
-        case "select":
-          // WhatsApp uses List Messages for selects
-          return {
-            success: true,
-            data: {
-              type: "list",
-              action: component,
-            },
-          };
-
-        default:
-          return {
-            success: false,
-            errors: [`Unknown component type: ${component.type}`],
-          };
-      }
-
-      return { success: true, data: button };
-    } catch (error) {
-      return {
-        success: false,
-        errors: [`Transform failed: ${error}`],
-      };
-    }
-  }
-
-  isSupported(feature: string): boolean {
-    return ["button", "select"].includes(feature);
-  }
-
-  getFallback(feature: string, component?: UniversalComponent): any | null {
-    if (feature === "select" && component) {
-      // Use list message format
-      return {
-        type: "list",
-        action: {
-          button: component.label,
-          sections: [
-            {
-              title: "Options",
-              rows: component.options?.map((opt: any) => ({
-                id: opt.value,
-                title: opt.label,
-                description: opt.description,
-              })),
-            },
-          ],
-        },
-      };
-    }
-    return null;
-  }
-
-  getLimitations(feature: string): string[] {
-    const limitations: Record<string, string[]> = {
-      button: [
-        "Max 3 buttons per message",
-        "Reply buttons: max 20 characters",
-        "URL buttons: require HTTPS",
-      ],
-      select: [
-        "Max 10 sections",
-        "Max 10 rows per section",
-        "Row title: max 24 characters",
-      ],
-    };
-    return limitations[feature] || [];
-  }
-}
-
-/**
  * Component transformer factory
  */
 export class ComponentTransformer {
@@ -510,7 +405,6 @@ export class ComponentTransformer {
     this.adapters.set(PLATFORMS.TELEGRAM, new TelegramButtonAdapter());
     this.adapters.set(PLATFORMS.DISCORD, new DiscordButtonAdapter());
     this.adapters.set("slack", new SlackButtonAdapter());
-    this.adapters.set("whatsapp", new WhatsAppButtonAdapter());
   }
 
   /**
@@ -613,15 +507,6 @@ export class ComponentTransformer {
             type: "actions",
             elements: row,
           })),
-        };
-
-      case "whatsapp":
-        // WhatsApp only supports one row with max 3 buttons
-        return {
-          type: "interactive",
-          action: {
-            buttons: rows[0],
-          },
         };
 
       default:

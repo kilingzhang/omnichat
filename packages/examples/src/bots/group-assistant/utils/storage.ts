@@ -4,6 +4,7 @@
 
 import { promises as fs } from 'fs';
 import { join } from 'path';
+import { TIME_MS } from "../constants.js";
 
 const DATA_DIR = join(process.cwd(), 'data');
 
@@ -103,7 +104,7 @@ export class Storage {
   /**
    * Auto-save interval (in milliseconds)
    */
-  static readonly AUTO_SAVE_INTERVAL = 60 * 1000; // 1 minute
+  static readonly AUTO_SAVE_INTERVAL = TIME_MS.ONE_MINUTE;
 
   /**
    * Start auto-save

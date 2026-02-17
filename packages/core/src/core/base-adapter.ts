@@ -2,7 +2,7 @@ import type { AdapterConfig, Adapter } from "./adapter.js";
 import type { Capabilities } from "../models/capabilities.js";
 import type { Message, SendContent, SendOptions, SendResult } from "../models/message.js";
 import { Logger, LogLevel } from "../utils/logger.js";
-import { ConfigurationError } from "../errors/index.js";
+import { ConfigurationError, AdapterNotInitializedError } from "../errors/index.js";
 
 /**
  * Event handler record for tracking registered listeners
@@ -76,8 +76,9 @@ export abstract class BaseAdapter implements Adapter {
   protected abstract capabilities: Capabilities;
 
   constructor(logLevel: LogLevel = LogLevel.INFO) {
-    // Use the class name as logger name
-    this.logger = new Logger((this.constructor as any).name, logLevel);
+    // Use constructor name - subclasses should call super() and the platform
+    // property will be used in init() logging
+    this.logger = new Logger(this.constructor.name, logLevel);
   }
 
   /**
@@ -121,21 +122,18 @@ export abstract class BaseAdapter implements Adapter {
     if (value === undefined || value === null || value === '') {
       throw new ConfigurationError(
         message || `Configuration key "${key}" is required for ${this.platform} adapter`,
-        key
+        { context: { platform: this.platform, method: 'requireConfigKey' } }
       );
     }
   }
 
   /**
    * Check that the adapter has been initialized
-   * @throws ConfigurationError if not initialized
+   * @throws AdapterNotInitializedError if not initialized
    */
   protected requireInitialized(): void {
     if (!this.initialized) {
-      throw new ConfigurationError(
-        `${this.platform} adapter has not been initialized. Call init() first.`,
-        'initialized'
-      );
+      throw new AdapterNotInitializedError(this.platform);
     }
   }
 

@@ -1,20 +1,33 @@
 // Core
 export { SDK } from "./core/sdk.js";
-export type { SDKOptions, AdapterInitializer, MessageCallback, Middleware } from "./core/sdk.js";
+export type { SDKOptions, AdapterInitializer, ContextCallback } from "./core/sdk.js";
 
 // Adapters
 export type {
   Adapter,
   AdapterConfig,
+  TelegramConfig,
+  DiscordConfig,
+  SlackConfig,
+  WeChatConfig,
+  DingTalkConfig,
+  FeishuConfig,
+  PlatformConfigMap,
   ConversationAdapter,
   InteractionAdapter,
   DiscoveryAdapter,
   ManagementAdapter,
+  FileAdapter,
   AdvancedAdapter,
   FullAdapter,
   PollInput,
   PollResult,
   ChatAction,
+  FileInfo,
+  DownloadOptions,
+  DownloadResult,
+  UploadOptions,
+  UploadResult,
 } from "./core/adapter.js";
 export {
   BaseAdapter,
@@ -48,6 +61,12 @@ export type {
   MediaType,
   TargetType,
   Button,
+  EmbedField,
+  EmbedFooter,
+  EmbedAuthor,
+  EmbedImage,
+  UnifiedEmbed,
+  ChatInfo,
   ThreadInfo,
   ReplyReference,
   Participant,
@@ -57,7 +76,6 @@ export type {
   SendOptions,
   SendResult,
 } from "./models/message.js";
-export type { ExtendedMessage, extendMessage, isExtendedMessage } from "./models/extended-message.js";
 
 export type {
   Capabilities,
@@ -70,10 +88,36 @@ export type {
 } from "./models/capabilities.js";
 export { defaultCapabilities, mergeCapabilities, hasCapability } from "./models/capabilities.js";
 
+// Context
+export type {
+  BaseContext,
+  ContextUser,
+  ContextMedia,
+  ContextChat,
+  OmnichatContext,
+  ExtendedContext,
+  MiddlewareContextExtension,
+  PlatformContext,
+  TelegramContextExtension,
+  DiscordContextExtension,
+  SlackContextExtension,
+  DiscordEmbed,
+  SlackView,
+  ContextFactory,
+} from "./context/types.js";
+export { BaseContextImpl, createBaseContext } from "./context/base-context.js";
+export { createContext, registerContextCreator, extendContext } from "./context/factory.js";
+export { TelegramContextImpl, createTelegramContext, isTelegramContext } from "./context/telegram-context.js";
+export { DiscordContextImpl, createDiscordContext, isDiscordContext } from "./context/discord-context.js";
+export { registerPlatformContexts } from "./context/register.js";
+
 // Errors
 export {
   SDKError,
+  ErrorCode,
+  type ErrorContext,
   AdapterNotFoundError,
+  AdapterNotInitializedError,
   CapabilityNotSupportedError,
   ConfigurationError,
   APICallError,
@@ -82,6 +126,14 @@ export {
   AuthenticationError,
   PermissionError,
   ValidationError,
+  MessageNotFoundError,
+  ChatNotFoundError,
+  UserNotFoundError,
+  FileTooLargeError,
+  InvalidMediaError,
+  isSDKError,
+  isErrorCode,
+  wrapError,
 } from "./errors/index.js";
 
 // Utils
@@ -101,9 +153,6 @@ export {
   TelegramConfigSchema,
   DiscordConfigSchema,
   SlackConfigSchema,
-  WhatsAppConfigSchema,
-  SignalConfigSchema,
-  iMessageConfigSchema,
   PlatformConfigSchemas,
   type ConfigPlatform,
   type InferConfigType,
@@ -139,6 +188,37 @@ export { StorageManager, LocalFileStorage } from "./storage/index.js";
 // Middleware
 export { createAutoSaveMediaMiddleware } from "./middleware/auto-save-media.js";
 export type { AutoSaveMediaConfig } from "./middleware/auto-save-media.js";
+export {
+  MiddlewareRunner,
+  createMiddlewareRunner,
+  compose,
+  when,
+  forPlatforms,
+  forChatTypes,
+  timeout,
+  errorBoundary,
+  createLoggingMiddleware,
+  createRateLimitMiddleware,
+  createSlidingWindowRateLimitMiddleware,
+  createSessionMiddleware,
+  createPermissionMiddleware,
+  adminOnly,
+  requireRoles,
+  requirePermission,
+  createErrorHandlerMiddleware,
+  catchErrors,
+} from "./middleware/index.js";
+export type {
+  ContextMiddleware,
+  MiddlewareConfig,
+  LoggingMiddlewareConfig,
+  RateLimitMiddlewareConfig,
+  SessionMiddlewareConfig,
+  PermissionMiddlewareConfig,
+  ErrorHandlerMiddlewareConfig,
+  SessionData,
+  RateLimitInfo,
+} from "./middleware/index.js";
 
 // Universal Features
 export type {
@@ -158,9 +238,6 @@ export type {
   TelegramOptions,
   DiscordOptions,
   SlackOptions,
-  WhatsAppOptions,
-  SignalOptions,
-  iMessageOptions,
   CommandParameter,
   CommandParameterType,
   UniversalCommand,
@@ -192,7 +269,6 @@ export {
   TelegramButtonAdapter,
   DiscordButtonAdapter,
   SlackButtonAdapter,
-  WhatsAppButtonAdapter,
   ComponentTransformer,
 } from "./utils/feature-adapter.js";
 export type {
@@ -218,3 +294,47 @@ export {
   inviteOptionsToDiscord,
   inviteOptionsToTelegram,
 } from "./models/unified-adapter.js";
+
+// Filter Query
+export type {
+  BaseEventType,
+  TelegramEventType,
+  DiscordEventType,
+  SlackEventType,
+  EventType,
+  FilterPredicate,
+  FilterOptions,
+  EventHandler,
+  TypedEventHandler,
+  TextMessageHandler,
+  MediaMessageHandler,
+  CommandHandler,
+  FilterQuery,
+  EventListenerEntry,
+  EventEmitter,
+} from "./filter/index.js";
+export {
+  hasText,
+  hasMedia,
+  isPlatform,
+  isPrivateChat,
+  isGroupChat,
+  isReply,
+  isForward,
+  parseEventType,
+  isPlatformEvent,
+  getEventPlatform,
+  matchEventType,
+  filter,
+  textFilter,
+  mediaFilter,
+  commandFilter,
+  platformFilter,
+  privateChatFilter,
+  groupChatFilter,
+  filters,
+  OmnichatEventEmitter,
+  createEventEmitter,
+  ExtendedEventEmitter,
+  createExtendedEventEmitter,
+} from "./filter/index.js";

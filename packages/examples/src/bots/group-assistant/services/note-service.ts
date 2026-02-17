@@ -2,6 +2,8 @@
  * Note Service - Manages group notes and information storage
  */
 
+import { DEFAULTS } from "../constants.js";
+
 export interface Note {
   id: string;
   groupId: string;
@@ -145,7 +147,7 @@ export class NoteService {
 
     let message = '📝 群组笔记\n\n';
 
-    notes.slice(0, 10).forEach((note, index) => {
+    notes.slice(0, DEFAULTS.NOTES_DISPLAY_MAX).forEach((note, index) => {
       message += `${index + 1}. ${note.content}\n`;
       if (note.tags.length > 0) {
         message += `   ${note.tags.map((t) => `#${t}`).join(' ')}\n`;
@@ -153,8 +155,8 @@ export class NoteService {
       message += '\n';
     });
 
-    if (notes.length > 10) {
-      message += `\n...还有 ${notes.length - 10} 条笔记\n`;
+    if (notes.length > DEFAULTS.NOTES_DISPLAY_MAX) {
+      message += `\n...还有 ${notes.length - DEFAULTS.NOTES_DISPLAY_MAX} 条笔记\n`;
     }
 
     return message;

@@ -2,6 +2,9 @@ import type {
   Adapter,
   AdapterConfig,
   FullAdapter,
+  ManagementAdapter,
+  AdvancedAdapter,
+  DiscoveryAdapter,
   PollInput,
   PollResult,
   ChatAction,
@@ -22,12 +25,14 @@ import type {
   ModerationOptions,
   MuteOptions,
 } from "../models/unified-adapter.js";
+import type { ContextMiddleware } from "../middleware/types.js";
+import type { BaseContext } from "../context/types.js";
+import { createContext } from "../context/factory.js";
 import {
   AdapterNotFoundError,
   CapabilityNotSupportedError,
 } from "../errors/index.js";
 import { StorageManager } from "../storage/manager.js";
-import { extendMessage } from "../models/extended-message.js";
 import { ComponentTransformer } from "../utils/feature-adapter.js";
 import { PLATFORMS } from "../constants/platforms.js";
 
@@ -50,22 +55,17 @@ export type AdapterInitializer = {
 };
 
 /**
- * Message event callback
+ * Context event callback
  */
-export type MessageCallback = (message: Message) => void | Promise<void>;
-
-/**
- * Middleware function
- */
-export type Middleware = (message: Message, next: () => Promise<void>) => Promise<void>;
+export type ContextCallback = (ctx: BaseContext) => void | Promise<void>;
 
 /**
  * IM SDK
  */
 export class SDK {
   private adapters: Map<string, FullAdapter> = new Map();
-  private messageCallbacks: Set<MessageCallback> = new Set();
-  private middlewares: Middleware[] = [];
+  private contextCallbacks: Set<ContextCallback> = new Set();
+  private middlewares: ContextMiddleware[] = [];
   private storageManager?: StorageManager;
   private initialized = false;
 
@@ -502,28 +502,18 @@ export class SDK {
   }
 
   /**
-   * Register a message callback
+   * Register a context callback (recommended, receives BaseContext)
+   * Context provides reply(), edit(), delete() methods and more
    */
-  on(callback: MessageCallback): void {
-    this.messageCallbacks.add(callback);
-  }
-
-  /**
-   * Register a platform-specific message callback
-   */
-  onPlatform(platform: string, callback: MessageCallback): void {
-    const wrappedCallback = (message: Message) => {
-      if (message.platform === platform) {
-        callback(message);
-      }
-    };
-    this.messageCallbacks.add(wrappedCallback);
+  onContext(callback: ContextCallback): void {
+    this.contextCallbacks.add(callback);
   }
 
   /**
    * Add middleware for processing incoming messages
+   * Middleware receives BaseContext and must call next() to continue
    */
-  use(middleware: Middleware): void {
+  use(middleware: ContextMiddleware): void {
     this.middlewares.push(middleware);
   }
 
@@ -531,24 +521,29 @@ export class SDK {
    * Handle incoming message from any adapter
    */
   private async handleIncomingMessage(message: Message): Promise<void> {
-    // Extend message with runtime properties
-    const extended = extendMessage(message);
-    extended.sdk = this;
+    const adapter = this.adapters.get(message.platform);
+    if (!adapter) {
+      console.warn(`No adapter found for platform: ${message.platform}`);
+      return;
+    }
 
-    // Run through middlewares
+    // Create context from message
+    const ctx = createContext(adapter, message);
+
+    // Run through middlewares with context
     let middlewareIndex = 0;
 
     const next = async (): Promise<void> => {
       if (middlewareIndex >= this.middlewares.length) {
-        // All middlewares done, notify callbacks
-        for (const callback of this.messageCallbacks) {
-          await callback(extended);
+        // All middlewares done, notify context callbacks
+        for (const callback of this.contextCallbacks) {
+          await callback(ctx);
         }
         return;
       }
 
       const middleware = this.middlewares[middlewareIndex++];
-      await middleware(extended, next);
+      await middleware(ctx, next);
     };
 
     await next();
@@ -559,6 +554,42 @@ export class SDK {
    */
   getStorage() {
     return this.storageManager;
+  }
+
+  /**
+   * Get adapter with management capabilities
+   * @internal
+   */
+  private getManagementAdapter(platform: string): ManagementAdapter {
+    const adapter = this.adapters.get(platform);
+    if (!adapter) {
+      throw new AdapterNotFoundError(platform);
+    }
+    return adapter as FullAdapter & ManagementAdapter;
+  }
+
+  /**
+   * Get adapter with advanced capabilities
+   * @internal
+   */
+  private getAdvancedAdapter(platform: string): AdvancedAdapter {
+    const adapter = this.adapters.get(platform);
+    if (!adapter) {
+      throw new AdapterNotFoundError(platform);
+    }
+    return adapter as FullAdapter & AdvancedAdapter;
+  }
+
+  /**
+   * Get adapter with discovery capabilities
+   * @internal
+   */
+  private getDiscoveryAdapter(platform: string): DiscoveryAdapter {
+    const adapter = this.adapters.get(platform);
+    if (!adapter) {
+      throw new AdapterNotFoundError(platform);
+    }
+    return adapter as FullAdapter & DiscoveryAdapter;
   }
 
   // ============================================================================
@@ -574,15 +605,10 @@ export class SDK {
     userId: string,
     options?: ModerationOptions
   ): Promise<Result<void>> {
-    const adapter = this.adapters.get(platform) as any;
-    if (!adapter) {
-      throw new AdapterNotFoundError(platform);
-    }
-
+    const adapter = this.getManagementAdapter(platform);
     if (adapter.kick) {
       return adapter.kick(chatId, userId, options);
     }
-
     throw new CapabilityNotSupportedError(platform, "kick");
   }
 
@@ -595,15 +621,10 @@ export class SDK {
     userId: string,
     options?: ModerationOptions
   ): Promise<Result<void>> {
-    const adapter = this.adapters.get(platform) as any;
-    if (!adapter) {
-      throw new AdapterNotFoundError(platform);
-    }
-
+    const adapter = this.getManagementAdapter(platform);
     if (adapter.ban) {
       return adapter.ban(chatId, userId, options);
     }
-
     throw new CapabilityNotSupportedError(platform, "ban");
   }
 
@@ -615,15 +636,10 @@ export class SDK {
     chatId: string,
     userId: string
   ): Promise<Result<void>> {
-    const adapter = this.adapters.get(platform) as any;
-    if (!adapter) {
-      throw new AdapterNotFoundError(platform);
-    }
-
+    const adapter = this.getManagementAdapter(platform);
     if (adapter.unban) {
       return adapter.unban(chatId, userId);
     }
-
     throw new CapabilityNotSupportedError(platform, "unban");
   }
 
@@ -636,15 +652,10 @@ export class SDK {
     userId: string,
     options: MuteOptions
   ): Promise<Result<void>> {
-    const adapter = this.adapters.get(platform) as any;
-    if (!adapter) {
-      throw new AdapterNotFoundError(platform);
-    }
-
+    const adapter = this.getManagementAdapter(platform);
     if (adapter.mute) {
       return adapter.mute(chatId, userId, options);
     }
-
     throw new CapabilityNotSupportedError(platform, "mute");
   }
 
@@ -656,15 +667,10 @@ export class SDK {
     chatId: string,
     userId: string
   ): Promise<Result<void>> {
-    const adapter = this.adapters.get(platform) as any;
-    if (!adapter) {
-      throw new AdapterNotFoundError(platform);
-    }
-
+    const adapter = this.getManagementAdapter(platform);
     if (adapter.unmute) {
       return adapter.unmute(chatId, userId);
     }
-
     throw new CapabilityNotSupportedError(platform, "unmute");
   }
 
@@ -680,15 +686,10 @@ export class SDK {
     chatId: string,
     options?: InviteOptions
   ): Promise<InviteResult> {
-    const adapter = this.adapters.get(platform) as any;
-    if (!adapter) {
-      throw new AdapterNotFoundError(platform);
-    }
-
+    const adapter = this.getAdvancedAdapter(platform);
     if (adapter.createInvite) {
       return adapter.createInvite(chatId, options);
     }
-
     throw new CapabilityNotSupportedError(platform, "createInvite");
   }
 
@@ -699,15 +700,10 @@ export class SDK {
     platform: string,
     chatId: string
   ): Promise<InviteResult[]> {
-    const adapter = this.adapters.get(platform) as any;
-    if (!adapter) {
-      throw new AdapterNotFoundError(platform);
-    }
-
+    const adapter = this.getAdvancedAdapter(platform);
     if (adapter.getInvites) {
       return adapter.getInvites(chatId);
     }
-
     throw new CapabilityNotSupportedError(platform, "getInvites");
   }
 
@@ -719,15 +715,10 @@ export class SDK {
     chatId: string,
     inviteCode: string
   ): Promise<Result<void>> {
-    const adapter = this.adapters.get(platform) as any;
-    if (!adapter) {
-      throw new AdapterNotFoundError(platform);
-    }
-
+    const adapter = this.getAdvancedAdapter(platform);
     if (adapter.revokeInvite) {
       return adapter.revokeInvite(chatId, inviteCode);
     }
-
     throw new CapabilityNotSupportedError(platform, "revokeInvite");
   }
 
@@ -735,11 +726,7 @@ export class SDK {
    * Export primary invite link
    */
   async exportInvite(platform: string, chatId: string): Promise<string> {
-    const adapter = this.adapters.get(platform) as any;
-    if (!adapter) {
-      throw new AdapterNotFoundError(platform);
-    }
-
+    const adapter = this.getAdvancedAdapter(platform);
     if (adapter.exportInvite) {
       return adapter.exportInvite(chatId);
     }
@@ -766,15 +753,10 @@ export class SDK {
     messageId: string,
     options?: PinOptions
   ): Promise<Result<void>> {
-    const adapter = this.adapters.get(platform) as any;
-    if (!adapter) {
-      throw new AdapterNotFoundError(platform);
-    }
-
+    const adapter = this.getAdvancedAdapter(platform);
     if (adapter.pinMessage) {
       return adapter.pinMessage(chatId, messageId, options);
     }
-
     throw new CapabilityNotSupportedError(platform, "pinMessage");
   }
 
@@ -786,15 +768,10 @@ export class SDK {
     chatId: string,
     messageId: string
   ): Promise<Result<void>> {
-    const adapter = this.adapters.get(platform) as any;
-    if (!adapter) {
-      throw new AdapterNotFoundError(platform);
-    }
-
+    const adapter = this.getAdvancedAdapter(platform);
     if (adapter.unpinMessage) {
       return adapter.unpinMessage(chatId, messageId);
     }
-
     throw new CapabilityNotSupportedError(platform, "unpinMessage");
   }
 
@@ -810,15 +787,10 @@ export class SDK {
     chatId: string,
     userId: string
   ): Promise<MemberInfo> {
-    const adapter = this.adapters.get(platform) as any;
-    if (!adapter) {
-      throw new AdapterNotFoundError(platform);
-    }
-
+    const adapter = this.getDiscoveryAdapter(platform);
     if (adapter.getMemberInfo) {
       return adapter.getMemberInfo(chatId, userId);
     }
-
     throw new CapabilityNotSupportedError(platform, "getMember");
   }
 
@@ -826,15 +798,11 @@ export class SDK {
    * Get member count for a chat/group
    */
   async getMemberCount(platform: string, chatId: string): Promise<number> {
-    const adapter = this.adapters.get(platform) as any;
-    if (!adapter) {
-      throw new AdapterNotFoundError(platform);
+    const adapter = this.getDiscoveryAdapter(platform);
+    if (adapter.getChatInfo) {
+      const info = await adapter.getChatInfo(chatId);
+      return info.memberCount ?? 0;
     }
-
-    if (adapter.getMemberCount) {
-      return adapter.getMemberCount(chatId);
-    }
-
     throw new CapabilityNotSupportedError(platform, "getMemberCount");
   }
 
@@ -845,15 +813,10 @@ export class SDK {
     platform: string,
     chatId: string
   ): Promise<MemberInfo[]> {
-    const adapter = this.adapters.get(platform) as any;
-    if (!adapter) {
-      throw new AdapterNotFoundError(platform);
-    }
-
+    const adapter = this.getAdvancedAdapter(platform);
     if (adapter.getAdministrators) {
       return adapter.getAdministrators(chatId);
     }
-
     throw new CapabilityNotSupportedError(platform, "getAdministrators");
   }
 
@@ -869,15 +832,10 @@ export class SDK {
     chatId: string,
     title: string
   ): Promise<Result<void>> {
-    const adapter = this.adapters.get(platform) as any;
-    if (!adapter) {
-      throw new AdapterNotFoundError(platform);
-    }
-
+    const adapter = this.getAdvancedAdapter(platform);
     if (adapter.setTitle) {
       return adapter.setTitle(chatId, title);
     }
-
     throw new CapabilityNotSupportedError(platform, "setChatTitle");
   }
 
@@ -889,15 +847,10 @@ export class SDK {
     chatId: string,
     description: string
   ): Promise<Result<void>> {
-    const adapter = this.adapters.get(platform) as any;
-    if (!adapter) {
-      throw new AdapterNotFoundError(platform);
-    }
-
+    const adapter = this.getAdvancedAdapter(platform);
     if (adapter.setDescription) {
       return adapter.setDescription(chatId, description);
     }
-
     throw new CapabilityNotSupportedError(platform, "setChatDescription");
   }
 
@@ -916,25 +869,27 @@ export class SDK {
       throw new AdapterNotFoundError(platform);
     }
 
-    if (platform === PLATFORMS.TELEGRAM) {
-      const telegramAdapter = adapter as any;
-      if (!telegramAdapter.sendChatAction) {
-        throw new CapabilityNotSupportedError(platform, "sendChatAction");
-      }
-      await telegramAdapter.sendChatAction(chatId, action);
-    } else if (platform === PLATFORMS.DISCORD) {
-      const discordAdapter = adapter as any;
+    // Use sendChatAction if available (Telegram)
+    if (adapter.sendChatAction) {
+      await adapter.sendChatAction(chatId, action);
+      return;
+    }
+
+    // Platform-specific fallback for Discord
+    if (platform === PLATFORMS.DISCORD) {
+      const discordAdapter = adapter as FullAdapter & { client?: { channels: { fetch: (id: string) => Promise<unknown> } } };
       if (discordAdapter.client) {
         const channel = await discordAdapter.client.channels.fetch(chatId);
-        if (channel && channel.isTextBased && channel.isTextBased()) {
-          if (action === "typing") {
-            await channel.sendTyping();
+        if (channel && typeof (channel as { isTextBased?: () => boolean; sendTyping?: () => Promise<void> }).isTextBased === 'function' && (channel as { isTextBased: () => boolean }).isTextBased()) {
+          if (action === "typing" && typeof (channel as { sendTyping?: () => Promise<void> }).sendTyping === 'function') {
+            await (channel as { sendTyping: () => Promise<void> }).sendTyping();
+            return;
           }
         }
       }
-    } else {
-      throw new CapabilityNotSupportedError(platform, "sendChatAction");
     }
+
+    throw new CapabilityNotSupportedError(platform, "sendChatAction");
   }
 
   /**
@@ -952,22 +907,25 @@ export class SDK {
       throw new AdapterNotFoundError(platform);
     }
 
-    if (platform === PLATFORMS.TELEGRAM) {
-      const telegramAdapter = adapter as any;
-      if (!telegramAdapter.answerCallbackQuery) {
-        throw new CapabilityNotSupportedError(platform, "answerCallbackQuery");
-      }
-      await telegramAdapter.answerCallbackQuery(callbackQueryId, options);
-    } else if (platform === PLATFORMS.DISCORD) {
-      // Discord uses interaction responses differently
-      // callbackQueryId is actually the interaction token
-      const discordAdapter = adapter as any;
-      if (discordAdapter.answerInteraction) {
-        await discordAdapter.answerInteraction(callbackQueryId, options?.text);
-      }
-    } else {
-      throw new CapabilityNotSupportedError(platform, "answerCallbackQuery");
+    // Platform-specific method types
+    type TelegramMethod = (id: string, opts?: { text?: string; showAlert?: boolean }) => Promise<void>;
+    type DiscordMethod = (id: string, text?: string) => Promise<void>;
+
+    // Telegram style answerCallbackQuery
+    const telegramMethod = (adapter as FullAdapter & { answerCallbackQuery?: TelegramMethod }).answerCallbackQuery;
+    if (telegramMethod) {
+      await telegramMethod(callbackQueryId, options);
+      return;
     }
+
+    // Discord style answerInteraction
+    const discordMethod = (adapter as FullAdapter & { answerInteraction?: DiscordMethod }).answerInteraction;
+    if (discordMethod) {
+      await discordMethod(callbackQueryId, options?.text);
+      return;
+    }
+
+    throw new CapabilityNotSupportedError(platform, "answerCallbackQuery");
   }
 
   // ============================================================================
@@ -978,13 +936,14 @@ export class SDK {
    * Create or get a DM channel with a user
    */
   async createDMChannel(platform: string, userId: string): Promise<string> {
-    const adapter = this.adapters.get(platform) as any;
+    const adapter = this.adapters.get(platform);
     if (!adapter) {
       throw new AdapterNotFoundError(platform);
     }
 
-    if (adapter.createDMChannel) {
-      return adapter.createDMChannel(userId);
+    const extendedAdapter = adapter as FullAdapter & { createDMChannel?: (userId: string) => Promise<string> };
+    if (extendedAdapter.createDMChannel) {
+      return extendedAdapter.createDMChannel(userId);
     }
 
     throw new CapabilityNotSupportedError(platform, "createDMChannel");
@@ -1017,10 +976,19 @@ export class SDK {
     if (platform === PLATFORMS.TELEGRAM) {
       // Telegram doesn't have guilds concept
       throw new CapabilityNotSupportedError(platform, "getGuilds");
-    } else if (platform === PLATFORMS.DISCORD) {
-      const discordAdapter = adapter as any;
-      if (discordAdapter.client && discordAdapter.client.guilds) {
-        return discordAdapter.client.guilds.cache.map((guild: any) => ({
+    }
+
+    if (platform === PLATFORMS.DISCORD) {
+      const discordAdapter = adapter as FullAdapter & {
+        client?: {
+          guilds: {
+            cache: Map<string, { id: string; name: string; iconURL?: () => string; memberCount: number }>;
+          };
+        };
+      };
+
+      if (discordAdapter.client?.guilds?.cache) {
+        return Array.from(discordAdapter.client.guilds.cache.values()).map((guild) => ({
           id: guild.id,
           name: guild.name,
           icon: guild.iconURL?.(),
@@ -1028,9 +996,9 @@ export class SDK {
         }));
       }
       throw new CapabilityNotSupportedError(platform, "getGuilds");
-    } else {
-      throw new CapabilityNotSupportedError(platform, "getGuilds");
     }
+
+    throw new CapabilityNotSupportedError(platform, "getGuilds");
   }
 
   /**
@@ -1045,7 +1013,7 @@ export class SDK {
     }
 
     this.adapters.clear();
-    this.messageCallbacks.clear();
+    this.contextCallbacks.clear();
     this.middlewares = [];
     this.initialized = false;
   }

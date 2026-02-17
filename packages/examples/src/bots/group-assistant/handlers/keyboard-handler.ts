@@ -3,17 +3,16 @@
  * Handles button clicks from custom reply keyboards
  */
 
-import type { Message, SDK } from "@omnichat/core";
+import type { BaseContext } from "@omnichat/core";
 import type { KeyboardButton } from "../types.js";
 
 /**
- * Handle custom keyboard button click
+ * Handle custom keyboard button click - Context API version
  */
 export async function handleKeyboardButtonClick(
-  message: Message,
-  sdk: SDK
+  ctx: BaseContext
 ): Promise<boolean> {
-  const text = message.content.text || "";
+  const text = ctx.text || "";
 
   // Check if this is a keyboard button
   const keyboardButtons: KeyboardButton[] = ["👍 Yes", "👎 No", "❓ Help"];
@@ -36,12 +35,7 @@ export async function handleKeyboardButtonClick(
       break;
   }
 
-  await sdk.send(message.platform, {
-    text: responseText,
-  }, {
-    to: message.from.id,
-    replyToMessageId: message.messageId,
-  });
+  await ctx.reply({ text: responseText });
 
   console.log("✅ Keyboard response sent");
   return true;

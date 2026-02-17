@@ -9,7 +9,7 @@ export interface BotConfig {
 export interface BotInstanceConfig {
   id: string;
   name: string;
-  platform: "telegram" | "discord" | "slack" | "whatsapp" | "signal" | "imessage";
+  platform: "telegram" | "discord" | "slack";
   enabled?: boolean;
   telegram?: {
     apiToken: string;
@@ -22,17 +22,6 @@ export interface BotInstanceConfig {
   };
   slack?: {
     botToken: string;
-  };
-  whatsapp?: {
-    sessionId: string;
-    authPath?: string;
-  };
-  signal?: {
-    phoneNumber: string;
-    profileKey?: string;
-  };
-  imessage?: {
-    service?: "imessage" | "sms" | "auto";
   };
 }
 

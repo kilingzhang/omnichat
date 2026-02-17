@@ -4,22 +4,34 @@
  */
 
 import type { CommandHandler } from "../types.js";
+import { getSDK, getTelegramAdapter, getDiscordAdapter } from "../types.js";
+import type { BaseContext } from "@omnichat/core";
 import { PollService } from "../services/poll-service.js";
 import { NoteService } from "../services/note-service.js";
 import { ModerationService } from "../services/moderation-service.js";
-import { PLATFORMS, DISCORD_LIMITS } from "@omnichat/core";
+import { DISCORD_LIMITS } from "@omnichat/core";
+import { PLATFORM_COLORS, DISPLAY_LIMITS } from "../constants.js";
+
+/**
+ * Get chat ID from context
+ */
+function getChatId(ctx: BaseContext): string {
+  return ctx.chatId;
+}
 
 export const pollCommand: CommandHandler = {
   description: "创建投票",
   usage: "/poll <问题>\n1. 选项1\n2. 选项2",
-  handler: async (message, sdk) => {
-    const text = typeof message.content === 'string' ? message.content : message.content?.text || '';
+  handler: async (ctx) => {
+    const sdk = getSDK(ctx);
+    const chatId = getChatId(ctx);
+    const text = ctx.text || '';
     const content = text.split(" ").slice(1).join(" ");
 
     if (!content) {
-      await sdk.send(message.platform, {
+      await ctx.reply({
         text: "❌ 请输入投票内容\n\n用法: /poll <问题>\n1. 选项1\n2. 选项2\n\n📝 示例:\n/poll 午餐吃什么？\n1. 麦当劳\n2. 肯德基\n3. 必胜客",
-      }, { to: message.to.id });
+      });
       return;
     }
 
@@ -28,21 +40,21 @@ export const pollCommand: CommandHandler = {
     const options = PollService.parsePollOptions(lines.slice(1).join("\n"));
 
     if (options.length < 2) {
-      await sdk.send(message.platform, {
+      await ctx.reply({
         text: "❌ 投票至少需要 2 个选项\n\n格式:\n/poll <问题>\n1. 选项1\n2. 选项2",
-      }, { to: message.to.id });
+      });
       return;
     }
 
     // Try to use native poll for the platform
-    if (message.platform === PLATFORMS.TELEGRAM) {
+    if (ctx.platform === "telegram") {
       try {
-        await sdk.sendPoll(message.platform, message.to.id, {
+        await sdk.sendPoll(ctx.platform, chatId, {
           question: question,
           options: options,
           multi: false, // 单选
         });
-        console.log(`🗳️ Native Telegram poll created in ${message.to.id}`);
+        console.log(`🗳️ Native Telegram poll created in ${chatId}`);
         return;
       } catch (error: any) {
         console.error("❌ Failed to send native poll:", error.message);
@@ -51,10 +63,10 @@ export const pollCommand: CommandHandler = {
     }
 
     // Discord: Send poll with interactive buttons
-    if (message.platform === PLATFORMS.DISCORD) {
+    if (ctx.platform === "discord") {
       // Create buttons for each option
       const buttons = options.map((opt, idx) => ({
-        text: `${idx + 1}. ${opt.substring(0, DISCORD_LIMITS.BUTTON_LABEL_MAX_LENGTH - 10)}`,
+        text: `${idx + 1}. ${opt.substring(0, DISCORD_LIMITS.BUTTON_LABEL_MAX_LENGTH - DISPLAY_LIMITS.BUTTON_INDEX_RESERVED_LENGTH)}`,
         data: `poll_vote_${idx}`,
       }));
 
@@ -64,93 +76,96 @@ export const pollCommand: CommandHandler = {
         buttonRows.push(buttons.slice(i, i + DISCORD_LIMITS.BUTTONS_PER_ROW));
       }
 
-      await sdk.send(message.platform, {
+      await sdk.send(ctx.platform, {
         text: `🗳️ **${question}**\n\n点击下方按钮投票！`,
         buttons: buttonRows,
-      }, { to: message.to.id });
-      console.log(`🗳️ Discord button poll created in ${message.to.id}`);
+      }, { to: chatId });
+      console.log(`🗳️ Discord button poll created in ${chatId}`);
       return;
     }
 
     // Fallback: text-based poll for other platforms
     const poll = PollService.createPoll(
-      message.to.id,
+      chatId,
       question,
       options,
-      message.from.id
+      ctx.from.id
     );
 
     const pollText = PollService.formatPoll(poll);
-    await sdk.send(message.platform, { text: pollText }, { to: message.to.id });
-    console.log(`🗳️ Text poll created in ${message.to.id}`);
+    await ctx.reply({ text: pollText });
+    console.log(`🗳️ Text poll created in ${chatId}`);
   },
 };
 
 export const noteCommand: CommandHandler = {
   description: "保存笔记",
   usage: "/note <笔记内容>",
-  handler: async (message, sdk) => {
-    const text = typeof message.content === 'string' ? message.content : message.content?.text || '';
+  handler: async (ctx) => {
+    const chatId = getChatId(ctx);
+    const text = ctx.text || '';
     const content = text.split(" ").slice(1).join(" ");
 
     if (!content) {
-      const notes = NoteService.getGroupNotes(message.to.id);
-      const notesText = NoteService.formatNotesList(message.to.id);
-      await sdk.send(message.platform, { text: notesText }, { to: message.to.id });
+      const notesText = NoteService.formatNotesList(chatId);
+      await ctx.reply({ text: notesText });
       return;
     }
 
     const tags = NoteService.extractTags(content);
     const note = NoteService.createNote(
-      message.to.id,
+      chatId,
       content,
-      message.from.id,
+      ctx.from.id,
       tags
     );
 
     const response = [
       "📝 笔记已保存！",
       "",
-      `📄 内容: ${content.substring(0, 50)}${content.length > 50 ? "..." : ""}`,
+      `📄 内容: ${content.substring(0, DISPLAY_LIMITS.SHORT_PREVIEW_LENGTH)}${content.length > DISPLAY_LIMITS.SHORT_PREVIEW_LENGTH ? "..." : ""}`,
       tags.length > 0 ? `🏷️ 标签: ${tags.join(", ")}` : "",
       "",
       "💡 使用 /note 查看所有笔记",
     ].filter(Boolean).join("\n");
 
-    await sdk.send(message.platform, { text: response }, { to: message.to.id });
-    console.log(`📝 Note created in ${message.to.id}`);
+    await ctx.reply({ text: response });
+    console.log(`📝 Note created in ${chatId}`);
   },
 };
 
 export const dmCommand: CommandHandler = {
   description: "发起私聊 [测试]",
   usage: "/dm",
-  handler: async (message, sdk) => {
+  handler: async (ctx) => {
+    const sdk = getSDK(ctx);
+    const chatId = getChatId(ctx);
+
     try {
       // Use unified API to create DM channel
-      if (message.platform === PLATFORMS.DISCORD) {
-        const dmChannelId = await sdk.createDMChannel(message.platform, message.from.id);
+      if (ctx.platform === "discord") {
+        const dmChannelId = await sdk.createDMChannel(ctx.platform, ctx.from.id);
 
-        await sdk.send(message.platform, {
+        await sdk.send(ctx.platform, {
           text: "🔔 测试私聊消息！\n\n现在你可以给我发私信了，我应该能收到了！\n\n试试回复这条消息吧~",
         }, { to: dmChannelId });
 
         // Also send confirmation in the guild channel
-        await sdk.send(message.platform, {
+        await ctx.reply({
           text: `✅ 已向你发起私聊！\n\n📬 请检查你的私信，我给你发了一条测试消息。\n\n💡 现在 bot 应该可以接收你的私信了。`,
-        }, { to: message.to.id });
+        });
 
-        console.log(`✅ Initiated DM to user ${message.from.id}`);
+        console.log(`✅ Initiated DM to user ${ctx.from.id}`);
       } else {
-        await sdk.send(message.platform, {
+        await ctx.reply({
           text: "ℹ️ 此命令目前仅支持 Discord\n\n💡 在 Discord 中使用 /dm 来测试私聊功能",
-        }, { to: message.to.id });
+        });
       }
     } catch (error: any) {
       console.error("❌ Failed to send DM:", error.message);
-      await sdk.send(message.platform, {
+      await ctx.reply({
         text: `❌ 发送私聊失败: ${error.message}`,
-      }, { to: message.to.id });
+      });
     }
   },
 };
@@ -158,16 +173,17 @@ export const dmCommand: CommandHandler = {
 export const scheduleCommand: CommandHandler = {
   description: "定时消息 [管理员]",
   usage: "/schedule <时间> <消息>",
-  handler: async (message, sdk) => {
-    const text = typeof message.content === 'string' ? message.content : message.content?.text || '';
+  handler: async (ctx) => {
+    const chatId = getChatId(ctx);
+    const text = ctx.text || '';
     const args = text.split(" ").slice(1);
     const timeStr = args[0];
     const messageText = args.slice(1).join(" ");
 
     if (!timeStr || !messageText) {
-      await sdk.send(message.platform, {
+      await ctx.reply({
         text: "❌ 参数错误\n\n用法: /schedule <时间> <消息>\n\n📝 示例:\n/schedule 2024-01-15 09:00 新年快乐！\n/schedule 1h 提醒开会",
-      }, { to: message.to.id });
+      });
       return;
     }
 
@@ -183,17 +199,17 @@ export const scheduleCommand: CommandHandler = {
     }
 
     if (!scheduledFor || scheduledFor < Date.now()) {
-      await sdk.send(message.platform, {
+      await ctx.reply({
         text: "❌ 无效的时间格式\n\n支持格式:\n• 2024-01-15 09:00\n• 1h, 30m, 1d",
-      }, { to: message.to.id });
+      });
       return;
     }
 
     const scheduled = PollService.scheduleMessage(
-      message.to.id,
+      chatId,
       messageText,
       scheduledFor,
-      message.from.id
+      ctx.from.id
     );
 
     const scheduledTime = PollService.formatScheduledTime(scheduledFor);
@@ -206,16 +222,16 @@ export const scheduleCommand: CommandHandler = {
       "💡 到时将自动发送到群组",
     ];
 
-    await sdk.send(message.platform, { text: response.join("\n") }, { to: message.to.id });
-    console.log(`⏰ Scheduled message for ${scheduledTime} in ${message.to.id}`);
+    await ctx.reply({ text: response.join("\n") });
+    console.log(`⏰ Scheduled message for ${scheduledTime} in ${chatId}`);
   },
 };
 
 // Legacy commands (kept for compatibility)
 export const buttonsCommand: CommandHandler = {
   description: "测试交互按钮",
-  handler: async (message, sdk) => {
-    await sdk.send(message.platform, {
+  handler: async (ctx) => {
+    await ctx.reply({
       text: "🎛️ 交互按钮测试\n\n点击按钮查看响应！",
       buttons: [[
         { text: "ℹ️ 信息", data: "info" },
@@ -223,57 +239,59 @@ export const buttonsCommand: CommandHandler = {
       ], [
         { text: "🆘 帮助", data: "help" },
       ]],
-    }, { to: message.to.id });
+    });
   },
 };
 
 export const keyboardCommand: CommandHandler = {
   description: "测试自定义键盘",
-  handler: async (message, sdk) => {
+  handler: async (ctx) => {
     // Telegram-only feature
-    if (message.platform !== PLATFORMS.TELEGRAM) {
-      await sdk.send(message.platform, {
+    if (ctx.platform !== "telegram") {
+      await ctx.reply({
         text: "ℹ️ 此功能目前仅支持 Telegram\n⏳ 其他平台支持正在开发中...",
-      }, { to: message.to.id });
+      });
       return;
     }
 
     // Use adapter directly for platform-specific feature
-    const telegramAdapter = sdk.getAdapter(PLATFORMS.TELEGRAM) as any;
-    if (telegramAdapter && typeof telegramAdapter.sendWithKeyboard === "function") {
-      await telegramAdapter.sendWithKeyboard(message.from.id, "⌨️ 自定义键盘\n\n使用下方的按钮！", {
+    const sdk = getSDK(ctx);
+    const telegramAdapter = getTelegramAdapter(sdk);
+    if (telegramAdapter?.sendWithKeyboard) {
+      await telegramAdapter.sendWithKeyboard(ctx.from.id, "⌨️ 自定义键盘\n\n使用下方的按钮！", {
         keyboard: [
-          [{ text: "👍 是", callback_data: "yes" }],
-          [{ text: "👎 否", callback_data: "no" }],
-          [{ text: "❓ 帮助", callback_data: "help" }],
+          [{ text: "👍 是" }],
+          [{ text: "👎 否" }],
+          [{ text: "❓ 帮助" }],
         ],
         resize: true,
         oneTime: false,
       });
     } else {
-      await sdk.send(message.platform, {
+      await ctx.reply({
         text: "❌ 此适配器不支持自定义键盘",
-      }, { to: message.to.id });
+      });
     }
   },
 };
 
 export const hideCommand: CommandHandler = {
   description: "隐藏自定义键盘",
-  handler: async (message, sdk) => {
+  handler: async (ctx) => {
     // Telegram-only feature
-    if (message.platform !== PLATFORMS.TELEGRAM) {
-      await sdk.send(message.platform, {
+    if (ctx.platform !== "telegram") {
+      await ctx.reply({
         text: "ℹ️ 此功能目前仅支持 Telegram\n⏳ 其他平台支持正在开发中...",
-      }, { to: message.to.id });
+      });
       return;
     }
 
-    const telegramAdapter = sdk.getAdapter(PLATFORMS.TELEGRAM) as any;
-    if (telegramAdapter && typeof telegramAdapter.hideKeyboard === "function") {
-      await telegramAdapter.hideKeyboard(message.from.id, "⌨️ 键盘已隐藏！\n\n使用 /keyboard 显示键盘。");
+    const sdk = getSDK(ctx);
+    const telegramAdapter = getTelegramAdapter(sdk);
+    if (telegramAdapter?.hideKeyboard) {
+      await telegramAdapter.hideKeyboard(ctx.from.id, "⌨️ 键盘已隐藏！\n\n使用 /keyboard 显示键盘。");
     } else {
-      await sdk.send(message.platform, { text: "❌ 不支持隐藏键盘" }, { to: message.to.id });
+      await ctx.reply({ text: "❌ 不支持隐藏键盘" });
     }
   },
 };
@@ -287,34 +305,33 @@ export const hideCommand: CommandHandler = {
  */
 export const selectMenuCommand: CommandHandler = {
   description: "测试下拉菜单 [Discord]",
-  handler: async (message, sdk) => {
-    if (message.platform !== PLATFORMS.DISCORD) {
-      await sdk.send(message.platform, {
+  handler: async (ctx) => {
+    if (ctx.platform !== "discord") {
+      await ctx.reply({
         text: "ℹ️ 此功能仅支持 Discord\n\n💡 Discord 的下拉菜单可以选择多个选项。",
-      }, { to: message.to.id });
+      });
       return;
     }
 
-    const discordAdapter = sdk.getAdapter(PLATFORMS.DISCORD) as any;
-    if (discordAdapter && typeof discordAdapter.sendSelectMenu === "function") {
-      await discordAdapter.sendSelectMenu(message.from.id, {
+    const sdk = getSDK(ctx);
+    const discordAdapter = getDiscordAdapter(sdk);
+    if (discordAdapter?.sendSelectMenu) {
+      await discordAdapter.sendSelectMenu(ctx.from.id, {
         customId: "test_select",
         placeholder: "选择你喜欢的编程语言...",
-        minValues: 1,
-        maxValues: 3,
         options: [
-          { label: "TypeScript", value: "typescript", description: "JavaScript with types", emoji: "💻" },
-          { label: "Python", value: "python", description: "Simple and powerful", emoji: "🐍" },
-          { label: "Rust", value: "rust", description: "Fast and safe", emoji: "🦀" },
-          { label: "Go", value: "go", description: "Simple and concurrent", emoji: "🐹" },
+          { label: "TypeScript", value: "typescript", description: "JavaScript with types" },
+          { label: "Python", value: "python", description: "Simple and powerful" },
+          { label: "Rust", value: "rust", description: "Fast and safe" },
+          { label: "Go", value: "go", description: "Simple and concurrent" },
         ],
-      }, "📋 下拉菜单测试\n\n请选择你喜欢的编程语言（最多选3个）：");
+      }, "📋 下拉菜单测试\n\n请选择你喜欢的编程语言：");
 
-      console.log(`📋 Select menu sent to ${message.from.id}`);
+      console.log(`📋 Select menu sent to ${ctx.from.id}`);
     } else {
-      await sdk.send(message.platform, {
+      await ctx.reply({
         text: "❌ 此适配器不支持下拉菜单",
-      }, { to: message.to.id });
+      });
     }
   },
 };
@@ -324,24 +341,24 @@ export const selectMenuCommand: CommandHandler = {
  */
 export const modalCommand: CommandHandler = {
   description: "测试模态框 [Discord]",
-  handler: async (message, sdk) => {
-    if (message.platform !== PLATFORMS.DISCORD) {
-      await sdk.send(message.platform, {
+  handler: async (ctx) => {
+    if (ctx.platform !== "discord") {
+      await ctx.reply({
         text: "ℹ️ 此功能仅支持 Discord\n\n💡 Discord 的模态框可以收集用户输入。",
-      }, { to: message.to.id });
+      });
       return;
     }
 
     // Note: Modal requires an interaction, not a regular message
     // We need to send a button first that triggers the modal
-    await sdk.send(message.platform, {
+    await ctx.reply({
       text: "📝 模态框测试\n\n点击下方按钮打开模态框表单！",
       buttons: [[
         { text: "📋 打开表单", data: "open_modal" },
       ]],
-    }, { to: message.to.id });
+    });
 
-    console.log(`📋 Modal button sent to ${message.from.id}`);
+    console.log(`📋 Modal button sent to ${ctx.from.id}`);
   },
 };
 
@@ -350,29 +367,30 @@ export const modalCommand: CommandHandler = {
  */
 export const mentionCommand: CommandHandler = {
   description: "测试实体选择器 [Discord]",
-  handler: async (message, sdk) => {
-    if (message.platform !== PLATFORMS.DISCORD) {
-      await sdk.send(message.platform, {
+  handler: async (ctx) => {
+    if (ctx.platform !== "discord") {
+      await ctx.reply({
         text: "ℹ️ 此功能仅支持 Discord\n\n💡 Discord 的实体选择器可以选择用户、角色或频道。",
-      }, { to: message.to.id });
+      });
       return;
     }
 
-    const discordAdapter = sdk.getAdapter(PLATFORMS.DISCORD) as any;
-    if (discordAdapter && typeof discordAdapter.sendEntitySelectMenu === "function") {
-      await discordAdapter.sendEntitySelectMenu(message.from.id, {
+    const sdk = getSDK(ctx);
+    const discordAdapter = getDiscordAdapter(sdk);
+    if (discordAdapter?.sendEntitySelectMenu) {
+      await discordAdapter.sendEntitySelectMenu(ctx.from.id, {
         customId: "user_select",
         type: "User",
         placeholder: "选择一个用户...",
         minValues: 1,
         maxValues: 1,
-      }, "👥 用户选择器测试\n\n请选择一个用户：");
+      }, "👥 请选择一个用户：");
 
-      console.log(`👥 Entity select menu sent to ${message.from.id}`);
+      console.log(`👥 Entity select menu sent to ${ctx.from.id}`);
     } else {
-      await sdk.send(message.platform, {
+      await ctx.reply({
         text: "❌ 此适配器不支持实体选择器",
-      }, { to: message.to.id });
+      });
     }
   },
 };
@@ -382,11 +400,11 @@ export const mentionCommand: CommandHandler = {
  */
 export const slashCommand: CommandHandler = {
   description: "查看斜杠命令 [Discord]",
-  handler: async (message, sdk) => {
-    if (message.platform !== PLATFORMS.DISCORD) {
-      await sdk.send(message.platform, {
+  handler: async (ctx) => {
+    if (ctx.platform !== "discord") {
+      await ctx.reply({
         text: "ℹ️ 此功能仅支持 Discord\n\n💡 Discord 的斜杠命令可以在输入框中自动补全。",
-      }, { to: message.to.id });
+      });
       return;
     }
 
@@ -409,56 +427,37 @@ export const slashCommand: CommandHandler = {
       "⏳ 如果命令未显示，请等待几分钟让 Discord 同步。",
     ].join("\n");
 
-    await sdk.send(message.platform, { text: responseText }, { to: message.to.id });
+    await ctx.reply({ text: responseText });
   },
 };
 
 /**
- * /embed - Test Discord Embed (rich message)
+ * /embed - Test Unified Embed (works across all platforms)
  */
 export const embedCommand: CommandHandler = {
-  description: "测试嵌入消息 [Discord]",
-  handler: async (message, sdk) => {
-    if (message.platform !== PLATFORMS.DISCORD) {
-      await sdk.send(message.platform, {
-        text: "ℹ️ 此功能仅支持 Discord\n\n💡 Discord 的 Embed 可以显示格式化的富文本消息。",
-      }, { to: message.to.id });
-      return;
-    }
+  description: "测试统一嵌入消息 (全平台)",
+  handler: async (ctx) => {
+    // Use unified sendEmbed from context - automatically falls back if not supported
+    await ctx.sendEmbed({
+      title: "📊 统一 Embed 消息测试",
+      description: `这是一个跨平台统一格式的富文本消息\n\n当前平台: **${ctx.platform.toUpperCase()}**`,
+      url: "https://github.com/omnichat",
+      color: ctx.platform === "discord" ? PLATFORM_COLORS.DISCORD_BLURPLE : ctx.platform === "telegram" ? PLATFORM_COLORS.TELEGRAM_BLUE : PLATFORM_COLORS.SLACK_PURPLE,
+      author: {
+        name: ctx.from.name || `User ${ctx.from.id}`,
+        url: `https://example.com/user/${ctx.from.id}`,
+      },
+      fields: [
+        { name: "🚀 功能", value: "跨平台统一 API", inline: true },
+        { name: "📦 实现", value: ctx.platform === "discord" ? "原生 Embed" : ctx.platform === "telegram" ? "HTML 格式" : "Block Kit", inline: true },
+        { name: "📝 说明", value: "使用 `ctx.sendEmbed()` 方法发送统一的富文本消息，自动适配各平台格式", inline: false },
+        { name: "💬 聊天类型", value: ctx.chat?.type || "private", inline: true },
+        { name: "👤 用户", value: ctx.from.name || ctx.from.id, inline: true },
+      ],
+      footer: { text: `Omnichat Bot • ${ctx.platform}` },
+      timestamp: new Date(),
+    });
 
-    const discordAdapter = sdk.getAdapter(PLATFORMS.DISCORD) as any;
-
-    // Use sendEmbed method if available
-    if (discordAdapter && typeof discordAdapter.sendEmbed === "function") {
-      try {
-        await discordAdapter.sendEmbed(
-          message.from.id,
-          {
-            title: "📊 Embed 消息测试",
-            description: "这是 Discord 特有的富文本消息格式",
-            color: 0x00AE86,
-            fields: [
-              { name: "字段 1", value: "这是第一个字段的内容", inline: true },
-              { name: "字段 2", value: "这是第二个字段的内容", inline: true },
-              { name: "字段 3", value: "这是第三个字段（非行内）", inline: false },
-            ],
-            footer: { text: "Omnichat Bot • Discord Embed 测试" },
-            timestamp: new Date().toISOString(),
-          },
-          undefined
-        );
-        console.log(`📊 Embed sent to ${message.from.id}`);
-      } catch (error: any) {
-        console.error(`❌ 发送 Embed 失败:`, error);
-        await sdk.send(message.platform, {
-          text: `❌ 发送 Embed 失败: ${error.message}`,
-        }, { to: message.to.id });
-      }
-    } else {
-      // Fallback: just send a text message
-      await sdk.send(message.platform, {
-        text: "📊 Embed 消息测试\n\n⚠️ 此适配器不支持 Embed，显示纯文本。\n\n字段 1: 这是第一个字段的内容\n字段 2: 这是第二个字段的内容\n字段 3: 这是第三个字段",
-      }, { to: message.to.id });
-    }
+    console.log(`📊 Unified embed sent to ${ctx.chatId} on ${ctx.platform}`);
   },
 };

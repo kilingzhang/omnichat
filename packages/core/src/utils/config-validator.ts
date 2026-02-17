@@ -38,38 +38,12 @@ export const SlackConfigSchema = z.object({
 });
 
 /**
- * WhatsApp configuration schema
- */
-export const WhatsAppConfigSchema = z.object({
-  sessionId: z.string().min(1, "WhatsApp session ID is required"),
-  sessionPath: z.string().optional(),
-});
-
-/**
- * Signal configuration schema
- */
-export const SignalConfigSchema = z.object({
-  phoneNumber: z.string().min(1, "Signal phone number is required"),
-});
-
-/**
- * iMessage configuration schema
- */
-export const iMessageConfigSchema = z.object({
-  // iMessage uses the logged-in Apple ID
-  // No required configuration
-}).passthrough();
-
-/**
  * Map of platform names to their config schemas
  */
 export const PlatformConfigSchemas = {
   telegram: TelegramConfigSchema,
   discord: DiscordConfigSchema,
   slack: SlackConfigSchema,
-  whatsapp: WhatsAppConfigSchema,
-  signal: SignalConfigSchema,
-  imessage: iMessageConfigSchema,
 } as const;
 
 /**

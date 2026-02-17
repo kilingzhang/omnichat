@@ -151,9 +151,16 @@ export const defaultCapabilities: Capabilities = {
 };
 
 /**
+ * Deep partial type for nested capability objects
+ */
+type DeepPartial<T> = {
+  [P in keyof T]?: Partial<T[P]>;
+};
+
+/**
  * Merge capabilities
  */
-export function mergeCapabilities(...caps: Partial<Capabilities>[]): Capabilities {
+export function mergeCapabilities(...caps: DeepPartial<Capabilities>[]): Capabilities {
   const result: Capabilities = {
     base: { ...defaultCapabilities.base },
     conversation: { ...defaultCapabilities.conversation },

@@ -2,6 +2,8 @@
  * Stats Service - Tracks group statistics and activity
  */
 
+import { DEFAULTS } from "../constants.js";
+
 export interface MessageStats {
   totalMessages: number;
   userMessages: Map<string, number>; // userId -> messageCount
@@ -90,7 +92,7 @@ export class StatsService {
     const topUsers = Array.from(stats.userMessages.entries())
       .map(([userId, count]) => ({ userId, count }))
       .sort((a, b) => b.count - a.count)
-      .slice(0, 10);
+      .slice(0, DEFAULTS.PAGE_SIZE);
 
     return {
       totalMessages: stats.totalMessages,
