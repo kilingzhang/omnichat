@@ -461,3 +461,87 @@ export const embedCommand: CommandHandler = {
     console.log(`📊 Unified embed sent to ${ctx.chatId} on ${ctx.platform}`);
   },
 };
+
+// ============================================================================
+// Telegram Game Commands
+// ============================================================================
+
+/**
+ * /game - Send a Telegram game
+ * Note: Game must be registered via @BotFather first
+ */
+export const gameCommand: CommandHandler = {
+  description: "发送游戏 [Telegram]",
+  handler: async (ctx) => {
+    if (ctx.platform !== "telegram") {
+      await ctx.reply({
+        text: "ℹ️ 此功能仅支持 Telegram\n\n💡 Telegram 游戏需要通过 @BotFather 注册。",
+      });
+      return;
+    }
+
+    const sdk = getSDK(ctx);
+    if (!sdk.supports(ctx.platform, "advanced.games")) {
+      await ctx.reply({
+        text: "❌ 游戏功能未启用\n\n💡 启用方法:\n1. 发送给 @BotFather\n2. /newgame\n3. 按提示创建游戏",
+      });
+      return;
+    }
+
+    const telegramAdapter = getTelegramAdapter(sdk);
+    if (!telegramAdapter?.sendGame) {
+      await ctx.reply({ text: "❌ 适配器不支持游戏功能" });
+      return;
+    }
+
+    try {
+      // Example game short name - should be configured via @BotFather
+      const gameShortName = "demo_game";
+
+      await telegramAdapter.sendGame(ctx.chatId, gameShortName);
+      console.log(`🎮 Game sent to ${ctx.chatId}`);
+    } catch (error: any) {
+      await ctx.reply({
+        text: `❌ 发送游戏失败: ${error.message}\n\n💡 请确保已在 @BotFather 中创建游戏`,
+      });
+    }
+  },
+};
+
+/**
+ * /gameinfo - Show game high scores
+ */
+export const gameInfoCommand: CommandHandler = {
+  description: "查看游戏排行榜 [Telegram]",
+  handler: async (ctx) => {
+    if (ctx.platform !== "telegram") {
+      await ctx.reply({
+        text: "ℹ️ 此功能仅支持 Telegram",
+      });
+      return;
+    }
+
+    const sdk = getSDK(ctx);
+    const telegramAdapter = getTelegramAdapter(sdk);
+
+    if (!telegramAdapter?.getGameHighScores) {
+      await ctx.reply({ text: "❌ 适配器不支持游戏排行榜" });
+      return;
+    }
+
+    // Note: This requires a game message to get scores
+    // For demo purposes, show info about the feature
+    await ctx.reply({
+      text: [
+        "🎮 游戏排行榜功能",
+        "",
+        "📝 使用方法:",
+        "1. 先发送一个游戏消息 (/game)",
+        "2. 玩家点击游戏开始玩",
+        "3. 点击游戏的回调按钮查看排行榜",
+        "",
+        "💡 排行榜会自动记录每个玩家的最高分",
+      ].join("\n"),
+    });
+  },
+};

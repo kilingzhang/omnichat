@@ -22,6 +22,8 @@ import {
   mentionCommand,
   slashCommand,
   embedCommand,
+  gameCommand,
+  gameInfoCommand,
 } from "./interaction.js";
 import {
   advancedCommand,
@@ -86,6 +88,10 @@ export function getCommands(): CommandRegistry {
     "/mention": mentionCommand,
     "/slash": slashCommand,
     "/embed": embedCommand,
+
+    // Telegram-specific features
+    "/game": gameCommand,
+    "/gameinfo": gameInfoCommand,
   };
 }
 
@@ -121,4 +127,7 @@ export const commands = {
   mention: mentionCommand,
   slash: slashCommand,
   embed: embedCommand,
+  // Telegram-specific
+  game: gameCommand,
+  gameinfo: gameInfoCommand,
 };

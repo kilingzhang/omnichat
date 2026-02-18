@@ -141,7 +141,7 @@ export class TelegramAdapter implements FullAdapter {
         setChatDescription: true,
       },
       advanced: {
-        inline: false,  // TODO: Implement onInlineQuery and answerInlineQuery
+        inline: true,
         deepLinks: true,
         createInvite: true,
         getInvites: true,
@@ -150,7 +150,7 @@ export class TelegramAdapter implements FullAdapter {
         topics: true,
         batch: false,
         payments: false,
-        games: false,  // TODO: Implement sendGame, setGameScore, getGameHighScores
+        games: true,
         videoChat: false,
         stories: false,
         customEmoji: true,
@@ -2709,6 +2709,176 @@ export class TelegramAdapter implements FullAdapter {
   async createDMChannel(userId: string): Promise<string> {
     // In Telegram, you can directly send messages to users by ID
     return userId;
+  }
+
+  // =========================================================================
+  // Inline Mode
+  // =========================================================================
+
+  /**
+   * Register a handler for inline queries
+   * @param callback - Function to handle inline queries
+   */
+  onInlineQuery(
+    callback: (query: import("@omnichat/core").InlineQuery) => void | Promise<import("@omnichat/core").InlineQueryResponse>
+  ): void {
+    if (!this.bot) {
+      throw new Error("Telegram bot not initialized");
+    }
+
+    this.bot.on("inline_query", async (query: any) => {
+      try {
+        const inlineQuery: import("@omnichat/core").InlineQuery = {
+          id: query.id,
+          from: {
+            id: String(query.from.id),
+            name: query.from.first_name || "Unknown",
+            username: query.from.username,
+          },
+          query: query.query || "",
+          offset: query.offset || "",
+          chatType: query.chat_type,
+        };
+
+        const result = await callback(inlineQuery);
+        if (result) {
+          await this.answerInlineQuery(query.id, result.results as any[], {
+            nextOffset: result.nextOffset,
+            switchPmText: result.switchPmText,
+            switchPmParameter: result.switchPmParameter,
+          });
+        }
+      } catch (error) {
+        this.logger.error("Failed to handle inline query:", error);
+      }
+    });
+  }
+
+  /**
+   * Answer an inline query with results
+   */
+  async answerInlineQuery(
+    queryId: string,
+    results: any[],
+    options?: { nextOffset?: string; switchPmText?: string; switchPmParameter?: string }
+  ): Promise<void> {
+    if (!this.bot) {
+      throw new Error("Telegram bot not initialized");
+    }
+
+    try {
+      await this.bot.answerInlineQuery(queryId, results, {
+        next_offset: options?.nextOffset,
+        switch_pm_text: options?.switchPmText,
+        switch_pm_parameter: options?.switchPmParameter,
+      });
+    } catch (error) {
+      this.logger.error(`Failed to answer inline query ${queryId}:`, error);
+      throw error;
+    }
+  }
+
+  // =========================================================================
+  // Games
+  // =========================================================================
+
+  /**
+   * Send a game to a chat
+   * @param target - Target chat ID
+   * @param gameShortName - Short name of the game (from BotFather)
+   * @param options - Optional parameters
+   */
+  async sendGame(target: string, gameShortName: string, options?: SendOptions): Promise<SendResult> {
+    if (!this.bot) {
+      throw new Error("Telegram bot not initialized");
+    }
+
+    try {
+      const result = await this.bot.sendGame(target, gameShortName, {
+        disable_notification: options?.silent,
+        reply_to_message_id: options?.replyToMessageId,
+      });
+
+      return {
+        platform: "telegram",
+        messageId: `${target}:${result.message_id}`,
+        chatId: target,
+        timestamp: Date.now(),
+      };
+    } catch (error) {
+      this.logger.error(`Failed to send game to ${target}:`, error);
+      throw error;
+    }
+  }
+
+  /**
+   * Set the score of a user in a game
+   * @param userId - User ID
+   * @param score - New score (must be non-negative)
+   * @param chatId - Chat ID (optional if using inlineMessageId)
+   * @param messageId - Message ID (optional if using inlineMessageId)
+   * @param force - Pass True if the high score is allowed to decrease
+   * @param disableEditMessage - Pass True if the game message should not be automatically edited
+   */
+  async setGameScore(
+    userId: string,
+    score: number,
+    chatId?: string,
+    messageId?: string,
+    force?: boolean,
+    disableEditMessage?: boolean
+  ): Promise<void> {
+    if (!this.bot) {
+      throw new Error("Telegram bot not initialized");
+    }
+
+    if (score < 0) {
+      throw new Error("Score must be non-negative");
+    }
+
+    try {
+      await this.bot.setGameScore(Number(userId), score, {
+        chat_id: chatId,
+        message_id: messageId ? Number(messageId.split(":")[1] || messageId) : undefined,
+        force,
+        disable_edit_message: disableEditMessage,
+      });
+    } catch (error) {
+      this.logger.error(`Failed to set game score for user ${userId}:`, error);
+      throw error;
+    }
+  }
+
+  /**
+   * Get high scores for a game
+   * @param userId - User ID
+   * @param chatId - Chat ID (optional if using inlineMessageId)
+   * @param messageId - Message ID (optional if using inlineMessageId)
+   */
+  async getGameHighScores(
+    userId: string,
+    chatId?: string,
+    messageId?: string
+  ): Promise<Array<{ position: number; userId: string; score: number }>> {
+    if (!this.bot) {
+      throw new Error("Telegram bot not initialized");
+    }
+
+    try {
+      const result = await this.bot.getGameHighScores(Number(userId), {
+        chat_id: chatId,
+        message_id: messageId ? Number(messageId.split(":")[1] || messageId) : undefined,
+      });
+
+      return result.map((score: any) => ({
+        position: score.position,
+        userId: String(score.user.id),
+        score: score.score,
+      }));
+    } catch (error) {
+      this.logger.error("Failed to get game high scores:", error);
+      throw error;
+    }
   }
 
   // Helper methods

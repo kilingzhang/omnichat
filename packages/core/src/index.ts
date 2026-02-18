@@ -75,6 +75,9 @@ export type {
   SendContent,
   SendOptions,
   SendResult,
+  InlineQuery,
+  InlineResult,
+  InlineQueryResponse,
 } from "./models/message.js";
 
 export type {

@@ -98,11 +98,10 @@ sdk.on(async (message) => {
 
 | Platform | Adapter Package | Status | Notes |
 |----------|----------------|--------|-------|
-| Telegram | `@omnichat/telegram` | ✅ Production Ready | Full feature support, 50+ methods |
-| Discord | `@omnichat/discord` | ✅ Production Ready | Full feature support, 40+ methods |
-| Slack | `@omnichat/slack` | ✅ Production Ready | Full feature support |
+| Telegram | `@omnichat/telegram` | ✅ Production Ready | Full feature support, 50+ methods, inline mode, games |
+| Discord | `@omnichat/discord` | ✅ Production Ready | Full feature support, 40+ methods, slash commands |
 
-> **Note**: Focus development on Telegram, Discord, and Slack adapters.
+> **Note**: Currently focusing on Telegram and Discord adapters.
 
 ## 📨 Message Operations
 
@@ -157,6 +156,47 @@ await sdk.sendPoll("telegram", "123456789", {
   question: "What's your favorite color?",
   options: ["Red", "Blue", "Green"],
 });
+```
+
+### Inline Mode (Telegram)
+
+```typescript
+// Register inline query handler
+const telegramAdapter = sdk.getAdapter("telegram");
+telegramAdapter.onInlineQuery(async (query) => {
+  // query.id - unique query ID
+  // query.query - user's search text
+  // query.from - user info
+
+  return {
+    results: [
+      {
+        type: "article",
+        id: "1",
+        title: "Result 1",
+        description: "Description here",
+        inputMessageContent: {
+          messageText: "Hello from inline mode!"
+        }
+      }
+    ],
+    nextOffset: "10", // for pagination
+  };
+});
+```
+
+### Games (Telegram)
+
+```typescript
+// Send a game (must be created via @BotFather first)
+await telegramAdapter.sendGame(chatId, "my_game");
+
+// Set game score
+await telegramAdapter.setGameScore(userId, 100, chatId, messageId);
+
+// Get game high scores
+const scores = await telegramAdapter.getGameHighScores(userId, chatId, messageId);
+// Returns: [{ position: 1, userId: "123", score: 100 }, ...]
 ```
 
 ## 📁 File Operations
@@ -483,12 +523,11 @@ omnichat/
 │   │   │   │   ├── adapter.ts
 │   │   │   │   └── adapter.test.ts
 │   │   │   └── integration/   # 集成测试
-│   │   ├── discord/           # Discord 适配器 (40+ 方法)
-│   │   │   ├── src/
-│   │   │   │   ├── adapter.ts
-│   │   │   │   └── adapter.test.ts
-│   │   │   └── integration/   # 集成测试
-│   │   └── slack/             # Slack 适配器
+│   │   └── discord/           # Discord 适配器 (40+ 方法)
+│   │       ├── src/
+│   │       │   ├── adapter.ts
+│   │       │   └── adapter.test.ts
+│   │       └── integration/   # 集成测试
 │   └── examples/       # Usage examples
 │       └── src/
 │           └── bots/
