@@ -5,7 +5,6 @@ import type {
   SendResult,
   InlineQuery,
   InlineQueryResponse,
-  DeepLinkParams,
   InviteLinkOptions,
   InviteLinkResult,
   WebAppInfo,
@@ -18,7 +17,13 @@ import type {
   BatchOperationResult,
   UnifiedEmbed,
   ChatInfo,
+  ChatAction,
+  PollInput,
+  PollResult,
 } from "../models/message.js";
+
+// Re-export types from message.ts for backward compatibility
+export type { ChatAction, PollInput, PollResult } from "../models/message.js";
 import type { Capabilities } from "../models/capabilities.js";
 import type {
   Result,
@@ -137,24 +142,6 @@ export interface PlatformConfigMap {
   wechat: WeChatConfig;
   dingtalk: DingTalkConfig;
   feishu: FeishuConfig;
-}
-
-/**
- * Poll input
- */
-export interface PollInput {
-  question: string;
-  options: string[];
-  multi?: boolean;
-}
-
-/**
- * Poll result
- */
-export interface PollResult {
-  pollId: string;
-  messageId: string;
-  channel: string;
 }
 
 /**
@@ -279,22 +266,6 @@ export interface ConversationAdapter extends Adapter {
    */
   reply?(chatId: string, messageId: string, content: SendContent, options?: SendOptions): Promise<SendResult>;
 }
-
-/**
- * Chat action types for typing indicators
- */
-export type ChatAction =
-  | "typing"
-  | "upload_photo"
-  | "record_video"
-  | "upload_video"
-  | "record_voice"
-  | "upload_voice"
-  | "upload_document"
-  | "choose_sticker"
-  | "find_location"
-  | "record_video_note"
-  | "upload_video_note";
 
 /**
  * Extended adapter interface with interaction capabilities

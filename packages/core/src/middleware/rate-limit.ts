@@ -65,16 +65,10 @@ class RateLimitStore {
   }
 }
 
-// Global store instance
-const globalStore = new RateLimitStore();
-
-// Cleanup interval (every 5 minutes)
-setInterval(() => globalStore.cleanup(), 5 * 60 * 1000);
-
 /**
  * Create rate limit middleware
  */
-export function createRateLimitMiddleware(config: RateLimitMiddlewareConfig): ContextMiddleware {
+export function createRateLimitMiddleware(config: RateLimitMiddlewareConfig): ContextMiddleware & { destroy: () => void } {
   const {
     enabled = true,
     maxRequests,
@@ -85,14 +79,25 @@ export function createRateLimitMiddleware(config: RateLimitMiddlewareConfig): Co
     skip,
   } = config;
 
+  // Create local store instance for this middleware
+  const localStore = new RateLimitStore();
+
+  // Setup cleanup timer
+  const cleanupTimer = setInterval(() => localStore.cleanup(), 5 * 60 * 1000);
+
+  // Base middleware for disabled case
+  const disabledMiddleware: ContextMiddleware & { destroy: () => void } = async (_ctx, next) => next();
+  disabledMiddleware.destroy = () => {};
+
   if (!enabled) {
-    return async (_ctx, next) => next();
+    clearInterval(cleanupTimer);
+    return disabledMiddleware;
   }
 
   // Default key generator: user ID
   const getKey = keyGenerator || ((ctx: BaseContext) => `${ctx.platform}:${ctx.from.id}`);
 
-  return async (ctx: BaseContext, next: () => Promise<void>) => {
+  const middleware = async (ctx: BaseContext, next: () => Promise<void>) => {
     // Cast to extended context for middleware extensions
     const extCtx = ctx as ExtendedContext;
 
@@ -103,7 +108,7 @@ export function createRateLimitMiddleware(config: RateLimitMiddlewareConfig): Co
     }
 
     const key = getKey(ctx);
-    const info = globalStore.check(key, maxRequests, windowMs);
+    const info = localStore.check(key, maxRequests, windowMs);
 
     // Attach rate limit info to context metadata
     extCtx.rateLimit = info;
@@ -120,6 +125,13 @@ export function createRateLimitMiddleware(config: RateLimitMiddlewareConfig): Co
 
     await next();
   };
+
+  // Add destroy method to middleware
+  (middleware as ContextMiddleware & { destroy: () => void }).destroy = () => {
+    clearInterval(cleanupTimer);
+  };
+
+  return middleware as ContextMiddleware & { destroy: () => void };
 }
 
 /**

@@ -38,10 +38,11 @@ export const guildCommand: CommandHandler = {
         await ctx.reply({ text: response });
         console.log("✅ Guild info sent");
       }
-    } catch (error: any) {
-      console.error("❌ Failed to get guild info:", error.message);
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      console.error("❌ Failed to get guild info:", message);
       await ctx.reply({
-        text: `❌ 获取服务器信息失败: ${error.message}`,
+        text: `❌ 获取服务器信息失败: ${message}`,
       });
     }
   },
@@ -50,57 +51,63 @@ export const guildCommand: CommandHandler = {
 export const infoCommand: CommandHandler = {
   description: "获取信息 /info [media|user|msg]",
   handler: async (ctx) => {
-    const text = ctx.text?.trim() || "";
-    const args = text.split(" ");
-    const target = args[1];
+    try {
+      const text = ctx.text?.trim() || "";
+      const args = text.split(" ");
+      const target = args[1];
 
-    console.log("📤 Command: /info", target || "[no args]");
+      console.log("📤 Command: /info", target || "[no args]");
 
-    if (!target) {
-      // 没有参数时显示当前消息的基本信息
-      const response = [
-        `📊 当前消息信息:`,
-        `类型: ${ctx.media?.type || "文本"}`,
-        `消息ID: ${ctx.messageId}`,
-        `发送者: ${ctx.from.name || ctx.from.id}`,
-        `发送者ID: ${ctx.from.id}`,
-      ];
-      if (ctx.media?.url) {
-        response.push(`媒体URL: ${ctx.media.url}`);
+      if (!target) {
+        // 没有参数时显示当前消息的基本信息
+        const response = [
+          `📊 当前消息信息:`,
+          `类型: ${ctx.media?.type || "文本"}`,
+          `消息ID: ${ctx.messageId}`,
+          `发送者: ${ctx.from.name || ctx.from.id}`,
+          `发送者ID: ${ctx.from.id}`,
+        ];
+        if (ctx.media?.url) {
+          response.push(`媒体URL: ${ctx.media.url}`);
+        }
+        if (ctx.text) {
+          response.push(`文本: ${ctx.text}`);
+        }
+
+        await ctx.reply({ text: response.join("\n") });
+        console.log("✅ Message info sent");
+        return;
       }
-      if (ctx.text) {
-        response.push(`文本: ${ctx.text}`);
-      }
 
-      await ctx.reply({ text: response.join("\n") });
-      console.log("✅ Message info sent");
-      return;
-    }
-
-    if (target === "media") {
-      const hasMedia = ctx.media?.url;
-      if (!hasMedia) {
-        await ctx.reply({ text: "❓ This message has no media" });
-        console.log("⚠️ No media found");
-      } else {
+      if (target === "media") {
+        const hasMedia = ctx.media?.url;
+        if (!hasMedia) {
+          await ctx.reply({ text: "❓ This message has no media" });
+          console.log("⚠️ No media found");
+        } else {
+          await ctx.reply({
+            text: `📊 Media Info:\n\nType: ${ctx.media?.type}\nURL: ${ctx.media?.url}\nMessage ID: ${ctx.messageId}`,
+          });
+          console.log("✅ Media info sent");
+        }
+      } else if (target === "user") {
         await ctx.reply({
-          text: `📊 Media Info:\n\nType: ${ctx.media?.type}\nURL: ${ctx.media?.url}\nMessage ID: ${ctx.messageId}`,
+          text: `👤 User Info:\n\nName: ${ctx.from.name || "N/A"}\nID: ${ctx.from.id}`,
         });
-        console.log("✅ Media info sent");
+        console.log("✅ User info sent");
+      } else if (target === "msg") {
+        await ctx.reply({
+          text: `📨 Message Info:\n\nID: ${ctx.messageId}\nFrom: ${ctx.from.id}\nText: ${ctx.text || "[No text]"}`,
+        });
+        console.log("✅ Message info sent");
+      } else {
+        await ctx.reply({ text: "❓ Unknown info type. Try: media, user, msg" });
+        console.log("⚠️ Unknown target");
       }
-    } else if (target === "user") {
-      await ctx.reply({
-        text: `👤 User Info:\n\nName: ${ctx.from.name || "N/A"}\nID: ${ctx.from.id}`,
-      });
-      console.log("✅ User info sent");
-    } else if (target === "msg") {
-      await ctx.reply({
-        text: `📨 Message Info:\n\nID: ${ctx.messageId}\nFrom: ${ctx.from.id}\nText: ${ctx.text || "[No text]"}`,
-      });
-      console.log("✅ Message info sent");
-    } else {
-      await ctx.reply({ text: "❓ Unknown info type. Try: media, user, msg" });
-      console.log("⚠️ Unknown target");
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      console.error("❌ Error in info command:", message);
+      await ctx.reply({ text: `❌ 获取信息失败: ${message}` });
     }
   },
 };

@@ -26,6 +26,7 @@ export interface ScheduledMessage {
   scheduledFor: number;
   createdBy: string;
   sent: boolean;
+  sentAt?: number;
 }
 
 // In-memory storage
@@ -33,7 +34,56 @@ const polls = new Map<string, Poll>(); // pollId -> poll
 const groupPolls = new Map<string, string[]>(); // groupId -> pollIds
 const scheduledMessages = new Map<string, ScheduledMessage>();
 
+// Scheduler state
+let schedulerInterval: ReturnType<typeof setInterval> | null = null;
+let sendMessageCallback: ((chatId: string, text: string) => Promise<void>) | null = null;
+
 export class PollService {
+  /**
+   * Set the callback function for sending scheduled messages
+   */
+  static setSendMessageCallback(callback: (chatId: string, text: string) => Promise<void>): void {
+    sendMessageCallback = callback;
+  }
+
+  /**
+   * Start the scheduler to check for due messages every 60 seconds
+   */
+  static startScheduler(): void {
+    if (schedulerInterval) {
+      console.log('⚠️  Scheduler already running');
+      return;
+    }
+
+    schedulerInterval = setInterval(async () => {
+      try {
+        const dueMessages = PollService.getDueMessages();
+
+        for (const msg of dueMessages) {
+          if (sendMessageCallback) {
+            await sendMessageCallback(msg.chatId, msg.text);
+            PollService.markMessageSent(msg.id);
+            console.log(`📅 Scheduled message sent to ${msg.chatId}: ${msg.text.substring(0, 50)}...`);
+          }
+        }
+      } catch (error) {
+        console.error('❌ Error in scheduler:', error);
+      }
+    }, 60000); // Check every 60 seconds
+
+    console.log('✅ Scheduled message scheduler started');
+  }
+
+  /**
+   * Stop the scheduler
+   */
+  static stopScheduler(): void {
+    if (schedulerInterval) {
+      clearInterval(schedulerInterval);
+      schedulerInterval = null;
+      console.log('🛑 Scheduled message scheduler stopped');
+    }
+  }
   /**
    * Create a new poll
    */
@@ -145,6 +195,7 @@ export class PollService {
     }
 
     poll.closed = true;
+    (poll as any).completedAt = Date.now();
     return { success: true, message: '投票已关闭' };
   }
 
@@ -241,7 +292,7 @@ export class PollService {
     const now = Date.now();
     const due: ScheduledMessage[] = [];
 
-    for (const [id, msg] of scheduledMessages) {
+    for (const [, msg] of scheduledMessages) {
       if (!msg.sent && msg.scheduledFor <= now) {
         due.push(msg);
       }
@@ -257,6 +308,7 @@ export class PollService {
     const msg = scheduledMessages.get(id);
     if (msg) {
       msg.sent = true;
+      msg.sentAt = Date.now();
     }
   }
 
@@ -266,7 +318,7 @@ export class PollService {
   static getScheduledMessages(chatId: string): ScheduledMessage[] {
     const messages: ScheduledMessage[] = [];
 
-    for (const [id, msg] of scheduledMessages) {
+    for (const [, msg] of scheduledMessages) {
       if (msg.chatId === chatId && !msg.sent) {
         messages.push(msg);
       }
@@ -309,5 +361,37 @@ export class PollService {
   static formatScheduledTime(timestamp: number): string {
     const date = new Date(timestamp);
     return date.toLocaleString('zh-CN');
+  }
+
+  /**
+   * Cleanup old polls and scheduled messages (older than 24 hours)
+   */
+  static cleanup(): void {
+    const now = Date.now();
+    const maxAge = 24 * 60 * 60 * 1000; // 24 hours
+
+    // Cleanup old completed polls
+    for (const [pollId, poll] of polls.entries()) {
+      const completedAt = (poll as any).completedAt;
+      if (poll.closed && completedAt && now - completedAt > maxAge) {
+        polls.delete(pollId);
+        // Also remove from groupPolls
+        const groupId = pollId.split(':')[0];
+        const groupPollList = groupPolls.get(groupId);
+        if (groupPollList) {
+          const index = groupPollList.indexOf(pollId);
+          if (index > -1) {
+            groupPollList.splice(index, 1);
+          }
+        }
+      }
+    }
+
+    // Cleanup old sent scheduled messages
+    for (const [msgId, msg] of scheduledMessages.entries()) {
+      if (msg.sent && msg.sentAt && now - msg.sentAt > maxAge) {
+        scheduledMessages.delete(msgId);
+      }
+    }
   }
 }

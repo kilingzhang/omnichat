@@ -17,7 +17,14 @@ import type {
   UnifiedEmbed,
   ChatInfo,
 } from "@omnichat/core";
-import { Logger, LogLevel } from "@omnichat/core";
+import {
+  BaseAdapter,
+  LogLevel,
+  AuthenticationError,
+  ChatNotFoundError,
+  NetworkError,
+  APICallError,
+} from "@omnichat/core";
 
 /**
  * Type for the TelegramBot constructor
@@ -90,14 +97,12 @@ export interface TelegramConfig extends AdapterConfig {
 /**
  * Telegram adapter
  */
-export class TelegramAdapter implements FullAdapter {
+export class TelegramAdapter extends BaseAdapter implements FullAdapter {
   readonly platform = "telegram";
 
   private bot: any; // TelegramBot from node-telegram-bot-api
-  private config?: TelegramConfig;
-  private messageCallback?: (message: Message) => void;
-  private capabilities: Capabilities;
-  private logger: Logger;
+  private telegramConfig?: TelegramConfig;
+  protected capabilities: Capabilities;
   // Cache for inferred target types to avoid repeated lookups
   private targetTypeCache = new Map<string, TargetType>();
   // Optional performance optimization features (lazy loaded)
@@ -110,8 +115,8 @@ export class TelegramAdapter implements FullAdapter {
   private boundPollingHandler?: () => void;
   private boundPollingErrorHandler?: (error: Error) => void;
 
-  constructor() {
-    this.logger = new Logger("TelegramAdapter", LogLevel.INFO);
+  constructor(logLevel: LogLevel = LogLevel.INFO) {
+    super(logLevel);
     this.capabilities = {
       base: { sendText: true, sendMedia: true, receive: true },
       conversation: { reply: true, edit: true, delete: true, threads: true, quote: true },
@@ -119,7 +124,7 @@ export class TelegramAdapter implements FullAdapter {
       discovery: {
         history: false,
         search: false,
-        pins: true,
+        pins: false,
         pinMessage: true,
         unpinMessage: true,
         memberInfo: true,
@@ -131,7 +136,7 @@ export class TelegramAdapter implements FullAdapter {
         kick: true,
         ban: true,
         mute: true,
-        timeout: false,
+        timeout: true,
         unban: true,
         channelCreate: false,
         channelEdit: true,
@@ -167,37 +172,39 @@ export class TelegramAdapter implements FullAdapter {
     return this.cachedClient || this.bot;
   }
 
-  async init(config: AdapterConfig): Promise<void> {
-    this.config = config as TelegramConfig;
+  /**
+   * Platform-specific initialization logic
+   */
+  protected override async onInit(config: AdapterConfig): Promise<void> {
+    this.telegramConfig = config as TelegramConfig;
 
-    if (!this.config.apiToken) {
-      throw new Error("Telegram API token is required");
-    }
+    // Use BaseAdapter's requireConfigKey for validation
+    this.requireConfigKey(config, 'apiToken', 'Telegram API token is required');
 
     try {
       // Import using the import function (can be mocked in tests)
       const TelegramBot = await importTelegramBot();
 
-      this.bot = new TelegramBot(this.config.apiToken, {
-        polling: this.config.polling !== false,
+      this.bot = new TelegramBot(this.telegramConfig.apiToken, {
+        polling: this.telegramConfig.polling !== false,
       });
 
       // Initialize optional performance features
-      if (this.config.enableCache) {
+      if (this.telegramConfig.enableCache) {
         const { CachedTelegramClient } = await import('./client/cached-client.js');
         this.cachedClient = new CachedTelegramClient(this.bot);
       }
 
-      if (this.config.enableQueue) {
+      if (this.telegramConfig.enableQueue) {
         const { createQueue } = await import('@omnichat/core');
         this.requestQueue = createQueue(
-          this.config.queueConcurrency || 5,
+          this.telegramConfig.queueConcurrency || 5,
           30  // Telegram rate limit: 30 requests per second
         );
       }
 
-      if (this.config.webhookUrl) {
-        await this.bot.setWebHook(this.config.webhookUrl);
+      if (this.telegramConfig.webhookUrl) {
+        await this.bot.setWebHook(this.telegramConfig.webhookUrl);
       }
 
       // Create bound handlers for proper cleanup
@@ -218,7 +225,7 @@ export class TelegramAdapter implements FullAdapter {
       this.bot.on("polling", this.boundPollingHandler);
       this.bot.on("polling_error", this.boundPollingErrorHandler);
 
-      this.logger.info("✅ Telegram bot initialized with polling:", this.config.polling !== false);
+      this.logger.info("✅ Telegram bot initialized with polling:", this.telegramConfig.polling !== false);
     } catch (error: unknown) {
       // Type guard for Node.js error with code property
       const isNodeError = (err: unknown): err is { code: string } => {
@@ -355,9 +362,18 @@ export class TelegramAdapter implements FullAdapter {
         chatId: target,
         timestamp: result.date * 1000,
       };
-    } catch (error) {
-      this.logger.error(`Failed to send message to ${target}:`, error);
-      throw error;
+    } catch (error: any) {
+      // Handle specific error types
+      if (error.response?.statusCode === 401 || error.message?.includes('401')) {
+        throw new AuthenticationError("Invalid API token", { cause: error });
+      }
+      if (error.response?.statusCode === 404 || error.message?.includes('chat not found')) {
+        throw new ChatNotFoundError(target);
+      }
+      if (error.code === 'ETIMEDOUT' || error.code === 'ECONNREFUSED') {
+        throw new NetworkError(`Network error: ${error.message}`, { cause: error });
+      }
+      throw new APICallError(`API error: ${error.message}`, { cause: error });
     }
   }
 
@@ -404,9 +420,17 @@ export class TelegramAdapter implements FullAdapter {
         chatId: chatId,
         timestamp: Date.now(),
       };
-    } catch (error) {
-      this.logger.error(`Failed to edit message ${messageId}:`, error);
-      throw error;
+    } catch (error: any) {
+      if (error.response?.statusCode === 401 || error.message?.includes('401')) {
+        throw new AuthenticationError("Invalid API token", { cause: error });
+      }
+      if (error.response?.statusCode === 404 || error.message?.includes('chat not found')) {
+        throw new ChatNotFoundError(chatId);
+      }
+      if (error.code === 'ETIMEDOUT' || error.code === 'ECONNREFUSED') {
+        throw new NetworkError(`Network error: ${error.message}`, { cause: error });
+      }
+      throw new APICallError(`API error: ${error.message}`, { cause: error });
     }
   }
 
@@ -422,9 +446,17 @@ export class TelegramAdapter implements FullAdapter {
 
     try {
       await this.bot.deleteMessage(chatId, parseInt(messageId, 10));
-    } catch (error) {
-      this.logger.error(`Failed to delete message ${messageId}:`, error);
-      throw error;
+    } catch (error: any) {
+      if (error.response?.statusCode === 401 || error.message?.includes('401')) {
+        throw new AuthenticationError("Invalid API token", { cause: error });
+      }
+      if (error.response?.statusCode === 404 || error.message?.includes('chat not found')) {
+        throw new ChatNotFoundError(chatId);
+      }
+      if (error.code === 'ETIMEDOUT' || error.code === 'ECONNREFUSED') {
+        throw new NetworkError(`Network error: ${error.message}`, { cause: error });
+      }
+      throw new APICallError(`API error: ${error.message}`, { cause: error });
     }
   }
 
@@ -468,9 +500,17 @@ export class TelegramAdapter implements FullAdapter {
         messageId: `${target}:${result.message_id}`,
         channel: target,
       };
-    } catch (error) {
-      this.logger.error(`Failed to send poll to ${target}:`, error);
-      throw error;
+    } catch (error: any) {
+      if (error.response?.statusCode === 401 || error.message?.includes('401')) {
+        throw new AuthenticationError("Invalid API token", { cause: error });
+      }
+      if (error.response?.statusCode === 404 || error.message?.includes('chat not found')) {
+        throw new ChatNotFoundError(target);
+      }
+      if (error.code === 'ETIMEDOUT' || error.code === 'ECONNREFUSED') {
+        throw new NetworkError(`Network error: ${error.message}`, { cause: error });
+      }
+      throw new APICallError(`API error: ${error.message}`, { cause: error });
     }
   }
 
@@ -727,11 +767,33 @@ export class TelegramAdapter implements FullAdapter {
       throw new Error("Target (chat ID) is required");
     }
 
+    const actionMap: Record<string, string> = {
+      typing: 'typing',
+      upload_photo: 'upload_photo',
+      record_video: 'record_video',
+      upload_video: 'upload_video',
+      record_voice: 'record_voice',
+      upload_voice: 'upload_voice',
+      upload_document: 'upload_document',
+      choose_sticker: 'choose_sticker',
+      find_location: 'find_location',
+      record_video_note: 'record_video_note',
+      upload_video_note: 'upload_video_note',
+    };
+
     try {
-      await this.bot.sendChatAction(target, action);
-    } catch (error) {
-      this.logger.error(`Failed to send chat action ${action} to ${target}:`, error);
-      throw error;
+      await this.bot.sendChatAction(target, actionMap[action] || action);
+    } catch (error: any) {
+      if (error.response?.statusCode === 401 || error.message?.includes('401')) {
+        throw new AuthenticationError("Invalid API token", { cause: error });
+      }
+      if (error.response?.statusCode === 404 || error.message?.includes('chat not found')) {
+        throw new ChatNotFoundError(target);
+      }
+      if (error.code === 'ETIMEDOUT' || error.code === 'ECONNREFUSED') {
+        throw new NetworkError(`Network error: ${error.message}`, { cause: error });
+      }
+      throw new APICallError(`API error: ${error.message}`, { cause: error });
     }
   }
 
@@ -1093,12 +1155,56 @@ export class TelegramAdapter implements FullAdapter {
     }
   }
 
-  onMessage(callback: (message: Message) => void): void {
-    this.messageCallback = callback;
+  /**
+   * Get pinned messages from a chat
+   * @param chatId - Chat ID or username
+   * @returns Promise resolving to array of pinned messages
+   */
+  async getPins(chatId: string): Promise<Message[]> {
+    if (!this.bot) {
+      throw new Error("Telegram bot not initialized");
+    }
+
+    try {
+      const chat = await this.bot.getChat(chatId);
+      return chat.pinned_message ? [this.mapMessage(chat.pinned_message, chatId)] : [];
+    } catch (error: any) {
+      if (error.response?.statusCode === 404 || error.message?.includes('chat not found')) {
+        throw new ChatNotFoundError(chatId);
+      }
+      throw new APICallError(`Failed to get pins: ${error.message}`, { cause: error });
+    }
   }
 
-  getCapabilities(): Capabilities {
-    return this.capabilities;
+  /**
+   * Helper method to map Telegram message to unified Message format
+   */
+  private mapMessage(msg: any, chatId: string): Message {
+    const from: Participant = {
+      id: msg.from?.id?.toString() || chatId,
+      name: msg.from?.first_name || msg.from?.username || 'Unknown',
+      username: msg.from?.username,
+    };
+
+    const to: Participant = {
+      id: chatId,
+      name: msg.chat?.title || chatId,
+    };
+
+    const content: MessageContent = {
+      text: msg.text || msg.caption,
+    };
+
+    return {
+      platform: this.platform,
+      type: msg.sticker ? "sticker" : msg.photo || msg.video || msg.document ? "media" : "text",
+      from,
+      to,
+      content,
+      messageId: `${chatId}:${msg.message_id}`,
+      timestamp: msg.date * 1000,
+      raw: msg,
+    };
   }
 
   /**
@@ -2153,7 +2259,10 @@ export class TelegramAdapter implements FullAdapter {
     }
   }
 
-  async destroy(): Promise<void> {
+  /**
+   * Platform-specific cleanup logic
+   */
+  protected override async onDestroy(): Promise<void> {
     // Remove event listeners before stopping polling
     if (this.bot) {
       if (this.boundMessageHandler) {
@@ -2178,7 +2287,6 @@ export class TelegramAdapter implements FullAdapter {
     this.boundPollingErrorHandler = undefined;
 
     this.bot = null;
-    this.messageCallback = undefined;
     this.targetTypeCache.clear(); // Clear cache on destroy
 
     // Clean up performance features
@@ -2302,6 +2410,40 @@ export class TelegramAdapter implements FullAdapter {
         if (msg.caption) content.text = msg.caption;
       } else if (msg.sticker) {
         content.stickerId = msg.sticker.file_id;
+      } else if (msg.contact) {
+        // Handle contact message type
+        content.text = `Contact: ${msg.contact.first_name}${msg.contact.last_name ? ' ' + msg.contact.last_name : ''}`;
+        content.contact = {
+          phoneNumber: msg.contact.phone_number,
+          firstName: msg.contact.first_name,
+          lastName: msg.contact.last_name,
+        };
+      } else if (msg.location) {
+        // Handle location message type
+        content.text = msg.location.title
+          ? `Location: ${msg.location.title}`
+          : `Location: ${msg.location.latitude}, ${msg.location.longitude}`;
+        content.location = {
+          latitude: msg.location.latitude,
+          longitude: msg.location.longitude,
+        };
+      } else if (msg.venue) {
+        // Handle venue message type - store in location with title (address not supported in type)
+        content.text = `Venue: ${msg.venue.title}${msg.venue.address ? ', ' + msg.venue.address : ''}`;
+        content.location = {
+          latitude: msg.venue.location.latitude,
+          longitude: msg.venue.location.longitude,
+          title: msg.venue.title,
+        };
+      } else if (msg.poll) {
+        // Handle poll message type - store as text since poll content not in type
+        content.text = `Poll: ${msg.poll.question}`;
+      } else if (msg.dice) {
+        // Handle dice message type - store as text
+        content.text = `Dice: ${msg.dice.emoji} = ${msg.dice.value}`;
+      } else if (msg.game) {
+        // Handle game message type - store as text since game content not in type
+        content.text = `Game: ${msg.game.title}`;
       }
 
       const replyTo: ReplyReference | undefined = msg.reply_to_message
@@ -2318,9 +2460,24 @@ export class TelegramAdapter implements FullAdapter {
           ? { id: String(msg.message_thread_id) }
           : undefined;
 
+      // Determine message type
+      let messageType: Message["type"] = "text";
+      if (msg.sticker) {
+        messageType = "sticker";
+      } else if (msg.photo || msg.video || msg.voice || msg.audio || msg.document) {
+        messageType = "media";
+      } else if (msg.contact || msg.location || msg.venue) {
+        messageType = "location";
+      } else if (msg.poll || msg.dice) {
+        // poll and dice fall back to text type
+        messageType = "text";
+      } else if (msg.game) {
+        messageType = "game";
+      }
+
       const message: Message = {
         platform: this.platform,
-        type: msg.sticker ? "sticker" : msg.photo || msg.video || msg.voice || msg.audio || msg.document ? "media" : "text",
+        type: messageType,
         from,
         to,
         content,
@@ -2331,9 +2488,7 @@ export class TelegramAdapter implements FullAdapter {
         raw: msg,
       };
 
-      if (this.messageCallback) {
-        this.messageCallback(message);
-      }
+      this.invokeMessageCallback(message);
     } catch (error) {
       this.logger.error("Failed to handle Telegram message:", error);
     }
@@ -2376,9 +2531,7 @@ export class TelegramAdapter implements FullAdapter {
         raw: query,
       };
 
-      if (this.messageCallback) {
-        this.messageCallback(message);
-      }
+      this.invokeMessageCallback(message);
 
       // Answer the callback query to remove the loading state
       if (this.bot) {

@@ -81,7 +81,7 @@ export {
 // Built-in middlewares
 export { createLoggingMiddleware } from "./logging.js";
 export { createRateLimitMiddleware, createSlidingWindowRateLimitMiddleware, createRateLimitStore } from "./rate-limit.js";
-export { createSessionMiddleware, getSession, setSession, clearSession, sessionStore, SessionStore } from "./session.js";
+export { createSessionMiddleware, getSession, setSession, clearSession, SessionStore } from "./session.js";
 export { createPermissionMiddleware, adminOnly, requireRoles, requirePermission } from "./permissions.js";
 export { createErrorHandlerMiddleware, catchErrors } from "./error-handler.js";
 

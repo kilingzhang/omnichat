@@ -252,8 +252,11 @@ import {
   // Specific error types
   AdapterNotFoundError,
   AdapterNotInitializedError,
-  MessageNotFoundError,
+  AuthenticationError,
   ChatNotFoundError,
+  NetworkError,
+  APICallError,
+  MessageNotFoundError,
   FileTooLargeError,
   InvalidMediaError,
 } from "@omnichat/core";
@@ -271,6 +274,22 @@ try {
     if (isErrorCode(error, ErrorCode.ADAPTER_NOT_INITIALIZED)) {
       // Handle not initialized
     }
+  }
+}
+
+// Platform API errors are automatically mapped to SDK errors
+try {
+  await adapter.send(chatId, { text: "Hello" });
+} catch (error) {
+  if (error instanceof AuthenticationError) {
+    // Invalid bot token
+  } else if (error instanceof ChatNotFoundError) {
+    // Chat/channel not found
+  } else if (error instanceof NetworkError) {
+    // Network connectivity issue
+  } else if (error instanceof APICallError) {
+    // General API error with statusCode
+    console.log(error.statusCode);
   }
 }
 
@@ -366,6 +385,80 @@ sdk.on(async (message) => {
 | `sendText(text)` | Send text (shorthand) |
 | `sendPhoto(url, caption?)` | Send photo (shorthand) |
 
+### Message Types
+
+The SDK supports various message types beyond text and media:
+
+```typescript
+// Message type is automatically detected
+message.type // "text" | "media" | "sticker" | "voice" | "location" | "contact" | "poll" | "game"
+
+// Access type-specific content
+if (message.content.contact) {
+  console.log(message.content.contact.phoneNumber);
+  console.log(message.content.contact.firstName);
+}
+
+if (message.content.location) {
+  console.log(message.content.location.latitude);
+  console.log(message.content.location.longitude);
+  console.log(message.content.location.title); // For venues
+}
+```
+
+## 🔧 Middleware System
+
+The SDK provides a composable middleware system for message processing. Built-in middleware includes session management, rate limiting, and more.
+
+```typescript
+import {
+  createSessionMiddleware,
+  createRateLimitMiddleware,
+  composeMiddleware
+} from "@omnichat/core";
+
+// Create middleware instances
+const sessionMiddleware = createSessionMiddleware({
+  enabled: true,
+  ttl: 60 * 60 * 1000, // 1 hour
+});
+
+const rateLimitMiddleware = createRateLimitMiddleware({
+  enabled: true,
+  maxRequests: 20,
+  windowMs: 60 * 1000, // 1 minute
+});
+
+// Compose middleware
+const middleware = composeMiddleware([
+  rateLimitMiddleware,
+  sessionMiddleware,
+]);
+
+// Use in message handler
+sdk.on(async (message) => {
+  const ctx = createContext(sdk.getAdapter("telegram"), message);
+
+  // Run through middleware pipeline
+  await middleware(ctx, async () => {
+    // Your handler logic here
+    console.log(ctx.session); // Session data attached by sessionMiddleware
+  });
+});
+
+// Clean up middleware when shutting down
+sessionMiddleware.destroy();  // Clear session store and timers
+rateLimitMiddleware.destroy(); // Clear cleanup timers
+```
+
+### Available Middleware
+
+| Middleware | Description |
+|------------|-------------|
+| `createSessionMiddleware` | User session management with TTL |
+| `createRateLimitMiddleware` | Rate limiting per user/chat |
+| `createSlidingWindowRateLimitMiddleware` | More accurate rate limiting |
+
 ## 🎛️ Capability Detection
 
 ```typescript
@@ -383,49 +476,50 @@ const platformsWithButtons = sdk.getAdaptersByCapability("interaction", "buttons
 
 ## 🔌 Creating a Custom Adapter
 
+The SDK provides a `BaseAdapter` class that handles common functionality like initialization state management, logging, event listener cleanup, and message callbacks.
+
 ```typescript
-import { FullAdapter, Logger, LogLevel } from "@omnichat/core";
-import { validateRequired, safeExecute } from "@omnichat/core";
+import { BaseAdapter, FullAdapter, AdapterConfig, LogLevel } from "@omnichat/core";
+import type { SendContent, SendOptions, SendResult, Capabilities } from "@omnichat/core";
 
-class MyAdapter implements FullAdapter {
+class MyAdapter extends BaseAdapter implements FullAdapter {
   readonly platform = "myplatform";
-  private logger: Logger;
 
-  constructor() {
-    this.logger = new Logger("MyAdapter", LogLevel.INFO);
+  constructor(logLevel?: LogLevel) {
+    super(logLevel);
   }
 
-  async init(config) {
+  protected override async onInit(config: AdapterConfig): Promise<void> {
+    // Validate required config
+    this.requireConfigKey(config, 'apiKey', 'API key is required');
+
+    // Initialize your platform client here
     this.logger.info("Initializing adapter...");
   }
 
-  async send(target, content, options) {
-    validateRequired(target, "target");
-    return safeExecute(this.logger, "send message", async () => {
-      return {
-        platform: this.platform,
-        messageId: "123",
-        chatId: target,
-        timestamp: Date.now(),
-      };
-    });
+  protected override async onDestroy(): Promise<void> {
+    // Clean up resources (stop polling, disconnect, etc.)
+    this.logger.info("Destroying adapter...");
   }
 
-  onMessage(callback) {}
+  async send(target: string, content: SendContent, options?: SendOptions): Promise<SendResult> {
+    this.requireInitialized();
 
-  getCapabilities() {
     return {
-      base: { sendText: true, sendMedia: false, receive: true },
-      conversation: { reply: false, edit: false, delete: false, threads: false, quote: false },
-      interaction: { buttons: false, polls: false, reactions: false, stickers: false, effects: false },
-      discovery: { history: false, search: false, pins: false, memberInfo: false, channelInfo: false },
-      management: { kick: false, ban: false, timeout: false, channelCreate: false, channelEdit: false, channelDelete: false, permissions: false },
+      platform: this.platform,
+      messageId: "123",
+      chatId: target,
+      timestamp: Date.now(),
     };
   }
 
-  async destroy() {
-    this.logger.info("Destroying adapter...");
-  }
+  protected capabilities: Capabilities = {
+    base: { sendText: true, sendMedia: false, receive: true },
+    conversation: { reply: false, edit: false, delete: false, threads: false, quote: false },
+    interaction: { buttons: false, polls: false, reactions: false, stickers: false, effects: false },
+    discovery: { history: false, search: false, pins: false, memberInfo: false, channelInfo: false },
+    management: { kick: false, ban: false, mute: false, timeout: false, channelCreate: false, channelEdit: false, channelDelete: false, permissions: false },
+  };
 }
 ```
 
@@ -548,12 +642,21 @@ const caps = adapter.getCapabilities();
 {
   base: { sendText, sendMedia, receive },
   conversation: { reply, edit, delete, threads, quote },
-  interaction: { buttons, polls, reactions, stickers, effects },
+  interaction: { buttons, polls, reactions, stickers, effects, chatAction },
   discovery: { history, search, pins, memberInfo, channelInfo },
   management: { kick, ban, mute, timeout, channelCreate, channelEdit, channelDelete, permissions },
   advanced: { webhooks, threads, roles, invites, ... }
 }
 ```
+
+### Platform-Specific Capabilities
+
+| Capability | Telegram | Discord |
+|------------|----------|---------|
+| `discovery.pins` | ❌ | ✅ |
+| `management.timeout` | ✅ | ✅ |
+| `advanced.webhooks` | ❌ | ❌ |
+| `interaction.chatAction` | ✅ | ✅ (typing only) |
 
 Check capabilities at runtime:
 
@@ -561,6 +664,18 @@ Check capabilities at runtime:
 if (sdk.hasCapability("telegram", "interaction", "polls")) {
   await sdk.sendPoll("telegram", chatId, { question: "...", options: [...] });
 }
+```
+
+### Chat Actions (Typing Indicators)
+
+```typescript
+// Send typing indicator
+await adapter.sendChatAction?.(chatId, "typing");
+
+// Telegram supports additional actions
+await adapter.sendChatAction?.(chatId, "upload_photo");
+await adapter.sendChatAction?.(chatId, "upload_video");
+// Discord only supports "typing"
 ```
 
 ## 📄 License

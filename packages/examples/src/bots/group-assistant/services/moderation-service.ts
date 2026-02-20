@@ -295,6 +295,33 @@ export class ModerationService {
   }
 
   /**
+   * Cleanup old warnings (older than 7 days) for all groups
+   */
+  static cleanup(): void {
+    const now = Date.now();
+    const maxAge = 7 * 24 * 60 * 60 * 1000; // 7 days
+
+    for (const [, mod] of groupModeration.entries()) {
+      // Filter out old warnings
+      const filteredWarnings = mod.warnings.filter(w => now - w.timestamp < maxAge);
+
+      // Update or delete if empty
+      if (filteredWarnings.length === 0 && mod.warnings.length > 0) {
+        mod.warnings = [];
+      } else if (filteredWarnings.length !== mod.warnings.length) {
+        mod.warnings = filteredWarnings;
+      }
+
+      // Also clean up expired mutes
+      for (const [userId, expiry] of mod.activeMutes) {
+        if (now > expiry) {
+          mod.activeMutes.delete(userId);
+        }
+      }
+    }
+  }
+
+  /**
    * Parse duration string (e.g., "1h", "30m", "2d")
    */
   static parseDuration(durationStr: string): number | null {

@@ -28,6 +28,9 @@ const groupNotes = new Map<string, string[]>(); // groupId -> noteIds
 const announcements = new Map<string, Announcement>(); // announcementId -> announcement
 const groupAnnouncements = new Map<string, string[]>(); // groupId -> announcementIds
 
+// Maximum notes per chat to prevent memory leaks
+const MAX_NOTES_PER_CHAT = 100;
+
 export class NoteService {
   /**
    * Create a new note
@@ -51,7 +54,17 @@ export class NoteService {
 
     notes.set(id, note);
 
-    const groupNoteList = groupNotes.get(groupId) || [];
+    let groupNoteList = groupNotes.get(groupId) || [];
+
+    // Check if we've exceeded the max notes limit and remove oldest
+    if (groupNoteList.length >= MAX_NOTES_PER_CHAT) {
+      // Remove the oldest note (first in the array)
+      const oldestNoteId = groupNoteList.shift();
+      if (oldestNoteId) {
+        notes.delete(oldestNoteId);
+      }
+    }
+
     groupNoteList.push(id);
     groupNotes.set(groupId, groupNoteList);
 

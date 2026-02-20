@@ -22,22 +22,28 @@ export const welcomeCommand: CommandHandler = {
   description: "设置欢迎消息 [管理员]",
   usage: "/welcome <消息内容>",
   handler: async (ctx) => {
-    const chatId = getChatId(ctx);
-    const text = ctx.text || '';
-    const args = text.split(" ").slice(1).join(" ");
+    try {
+      const chatId = getChatId(ctx);
+      const text = ctx.text || '';
+      const args = text.split(" ").slice(1).join(" ");
 
-    if (!args) {
-      const current = WelcomeService.getWelcomeMessage(chatId);
-      const response = current
-        ? `📝 当前欢迎消息：\n\n${current}`
-        : "❌ 未设置欢迎消息\n\n用法: /welcome <消息内容>\n\n💡 使用 {members} 来提及新成员";
-      await ctx.reply({ text: response });
-      return;
+      if (!args) {
+        const current = WelcomeService.getWelcomeMessage(chatId);
+        const response = current
+          ? `📝 当前欢迎消息：\n\n${current}`
+          : "❌ 未设置欢迎消息\n\n用法: /welcome <消息内容>\n\n💡 使用 {members} 来提及新成员";
+        await ctx.reply({ text: response });
+        return;
+      }
+
+      WelcomeService.setWelcomeMessage(chatId, args);
+      await ctx.reply({ text: "✅ 欢迎消息已设置！" });
+      console.log(`✅ Welcome message set for ${chatId}`);
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      console.error("❌ Error in welcome command:", message);
+      await ctx.reply({ text: `❌ 设置欢迎消息失败: ${message}` });
     }
-
-    WelcomeService.setWelcomeMessage(chatId, args);
-    await ctx.reply({ text: "✅ 欢迎消息已设置！" });
-    console.log(`✅ Welcome message set for ${chatId}`);
   },
 };
 
@@ -45,22 +51,28 @@ export const rulesCommand: CommandHandler = {
   description: "设置群组规则 [管理员]",
   usage: "/rules <规则内容>",
   handler: async (ctx) => {
-    const chatId = getChatId(ctx);
-    const text = ctx.text || '';
-    const args = text.split(" ").slice(1).join(" ");
+    try {
+      const chatId = getChatId(ctx);
+      const text = ctx.text || '';
+      const args = text.split(" ").slice(1).join(" ");
 
-    if (!args) {
-      const current = WelcomeService.getRules(chatId);
-      const response = current
-        ? `📜 当前群组规则：\n\n${current}`
-        : "❌ 未设置群组规则\n\n用法: /rules <规则内容>";
-      await ctx.reply({ text: response });
-      return;
+      if (!args) {
+        const current = WelcomeService.getRules(chatId);
+        const response = current
+          ? `📜 当前群组规则：\n\n${current}`
+          : "❌ 未设置群组规则\n\n用法: /rules <规则内容>";
+        await ctx.reply({ text: response });
+        return;
+      }
+
+      WelcomeService.setRules(chatId, args);
+      await ctx.reply({ text: "✅ 群组规则已设置！" });
+      console.log(`✅ Rules set for ${chatId}`);
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      console.error("❌ Error in rules command:", message);
+      await ctx.reply({ text: `❌ 设置群组规则失败: ${message}` });
     }
-
-    WelcomeService.setRules(chatId, args);
-    await ctx.reply({ text: "✅ 群组规则已设置！" });
-    console.log(`✅ Rules set for ${chatId}`);
   },
 };
 
@@ -68,32 +80,44 @@ export const announceCommand: CommandHandler = {
   description: "发送群组公告 [管理员]",
   usage: "/announce <公告内容>",
   handler: async (ctx) => {
-    const chatId = getChatId(ctx);
-    const text = ctx.text || '';
-    const args = text.split(" ").slice(1).join(" ");
+    try {
+      const chatId = getChatId(ctx);
+      const text = ctx.text || '';
+      const args = text.split(" ").slice(1).join(" ");
 
-    if (!args) {
-      await ctx.reply({ text: "❌ 请输入公告内容\n\n用法: /announce <公告内容>" });
-      return;
+      if (!args) {
+        await ctx.reply({ text: "❌ 请输入公告内容\n\n用法: /announce <公告内容>" });
+        return;
+      }
+
+      // Create announcement
+      NoteService.createAnnouncement(chatId, args, ctx.from.id);
+
+      // Send to group
+      const announcementText = `📢 公告\n\n${args}`;
+      await ctx.reply({ text: announcementText });
+      console.log(`✅ Announcement sent to ${chatId}`);
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      console.error("❌ Error in announce command:", message);
+      await ctx.reply({ text: `❌ 发送公告失败: ${message}` });
     }
-
-    // Create announcement
-    NoteService.createAnnouncement(chatId, args, ctx.from.id);
-
-    // Send to group
-    const announcementText = `📢 公告\n\n${args}`;
-    await ctx.reply({ text: announcementText });
-    console.log(`✅ Announcement sent to ${chatId}`);
   },
 };
 
 export const statsCommand: CommandHandler = {
   description: "查看群组统计信息",
   handler: async (ctx) => {
-    const chatId = getChatId(ctx);
-    const statsText = StatsService.formatStats(chatId);
-    await ctx.reply({ text: statsText });
-    console.log(`✅ Stats sent for ${chatId}`);
+    try {
+      const chatId = getChatId(ctx);
+      const statsText = StatsService.formatStats(chatId);
+      await ctx.reply({ text: statsText });
+      console.log(`✅ Stats sent for ${chatId}`);
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      console.error("❌ Error in stats command:", message);
+      await ctx.reply({ text: `❌ 获取统计信息失败: ${message}` });
+    }
   },
 };
 
@@ -101,19 +125,19 @@ export const statsCommand: CommandHandler = {
 export const inviteCommand: CommandHandler = {
   description: "创建邀请链接",
   handler: async (ctx) => {
-    console.log("📤 Command: /invite - Create invite link");
-    const sdk = getSDK(ctx);
-    const chatId = getChatId(ctx);
-
-    // Check platform support using capability
-    if (!sdk.supports(ctx.platform, "advanced.createInvite")) {
-      await ctx.reply({
-        text: "ℹ️ 此功能目前仅支持 Telegram\n⏳ 其他平台支持正在开发中...",
-      });
-      return;
-    }
-
     try {
+      console.log("📤 Command: /invite - Create invite link");
+      const sdk = getSDK(ctx);
+      const chatId = getChatId(ctx);
+
+      // Check platform support using capability
+      if (!sdk.supports(ctx.platform, "advanced.createInvite")) {
+        await ctx.reply({
+          text: "ℹ️ 此功能目前仅支持 Telegram\n⏳ 其他平台支持正在开发中...",
+        });
+        return;
+      }
+
       const chatType = ctx.chat?.type || "private";
       if (chatType === "private") {
         await ctx.reply({
@@ -133,9 +157,11 @@ export const inviteCommand: CommandHandler = {
       });
 
       console.log("✅ Invite link created:", invite.url);
-    } catch (error: any) {
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      console.error("❌ Error in invite command:", message);
       await ctx.reply({
-        text: `❌ 创建邀请链接失败: ${error.message}`,
+        text: `❌ 创建邀请链接失败: ${message}`,
       });
     }
   },

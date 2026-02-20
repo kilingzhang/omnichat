@@ -157,14 +157,14 @@ describe("TelegramAdapter", () => {
       // Discovery capabilities
       expect(caps.discovery.history).toBe(false);
       expect(caps.discovery.search).toBe(false);
-      expect(caps.discovery.pins).toBe(true);  // pinMessage and unpinMessage are supported
+      expect(caps.discovery.pins).toBe(false);  // getPins not supported - uses pinMessage/unpinMessage instead
       expect(caps.discovery.memberInfo).toBe(true);
       expect(caps.discovery.channelInfo).toBe(true);
 
       // Management capabilities
       expect(caps.management.kick).toBe(true);
       expect(caps.management.ban).toBe(true);
-      expect(caps.management.timeout).toBe(false);
+      expect(caps.management.timeout).toBe(true);  // Telegram supports timeout via restrictChatMember
       expect(caps.management.channelCreate).toBe(false);
       expect(caps.management.channelEdit).toBe(true);  // setChatTitle, setChatDescription supported
       expect(caps.management.channelDelete).toBe(false);
@@ -1634,6 +1634,79 @@ describe("TelegramAdapter", () => {
         expect(mockBotInstance.sendChatAction).toHaveBeenCalledWith("-100123456789", "typing");
       });
 
+      it("should map upload_photo action correctly", async () => {
+        mockBotInstance.sendChatAction.mockResolvedValue(true);
+
+        await adapter.sendChatAction("-100123456789", "upload_photo");
+
+        expect(mockBotInstance.sendChatAction).toHaveBeenCalledWith("-100123456789", "upload_photo");
+      });
+
+      it("should map record_video action correctly", async () => {
+        mockBotInstance.sendChatAction.mockResolvedValue(true);
+
+        await adapter.sendChatAction("-100123456789", "record_video");
+
+        expect(mockBotInstance.sendChatAction).toHaveBeenCalledWith("-100123456789", "record_video");
+      });
+
+      it("should map upload_video action correctly", async () => {
+        mockBotInstance.sendChatAction.mockResolvedValue(true);
+
+        await adapter.sendChatAction("-100123456789", "upload_video");
+
+        expect(mockBotInstance.sendChatAction).toHaveBeenCalledWith("-100123456789", "upload_video");
+      });
+
+      it("should map record_voice action correctly", async () => {
+        mockBotInstance.sendChatAction.mockResolvedValue(true);
+
+        await adapter.sendChatAction("-100123456789", "record_voice");
+
+        expect(mockBotInstance.sendChatAction).toHaveBeenCalledWith("-100123456789", "record_voice");
+      });
+
+      it("should map upload_voice action correctly", async () => {
+        mockBotInstance.sendChatAction.mockResolvedValue(true);
+
+        await adapter.sendChatAction("-100123456789", "upload_voice");
+
+        expect(mockBotInstance.sendChatAction).toHaveBeenCalledWith("-100123456789", "upload_voice");
+      });
+
+      it("should map upload_document action correctly", async () => {
+        mockBotInstance.sendChatAction.mockResolvedValue(true);
+
+        await adapter.sendChatAction("-100123456789", "upload_document");
+
+        expect(mockBotInstance.sendChatAction).toHaveBeenCalledWith("-100123456789", "upload_document");
+      });
+
+      it("should map choose_sticker action correctly", async () => {
+        mockBotInstance.sendChatAction.mockResolvedValue(true);
+
+        await adapter.sendChatAction("-100123456789", "choose_sticker");
+
+        expect(mockBotInstance.sendChatAction).toHaveBeenCalledWith("-100123456789", "choose_sticker");
+      });
+
+      it("should map find_location action correctly", async () => {
+        mockBotInstance.sendChatAction.mockResolvedValue(true);
+
+        await adapter.sendChatAction("-100123456789", "find_location");
+
+        expect(mockBotInstance.sendChatAction).toHaveBeenCalledWith("-100123456789", "find_location");
+      });
+
+      it("should pass through unknown action types", async () => {
+        mockBotInstance.sendChatAction.mockResolvedValue(true);
+
+        // Cast to any to test unknown action handling
+        await adapter.sendChatAction("-100123456789", "unknown_action" as any);
+
+        expect(mockBotInstance.sendChatAction).toHaveBeenCalledWith("-100123456789", "unknown_action");
+      });
+
       it("should throw error when target is empty", async () => {
         await expect(adapter.sendChatAction("", "typing")).rejects.toThrow("Target");
       });
@@ -1643,6 +1716,67 @@ describe("TelegramAdapter", () => {
         await expect(uninitializedAdapter.sendChatAction("-100123456789", "typing")).rejects.toThrow(
           "Telegram bot not initialized"
         );
+      });
+    });
+
+    describe("getPins", () => {
+      it("should return pinned messages when available", async () => {
+        mockBotInstance.getChat.mockResolvedValue({
+          id: -100123456789,
+          type: "supergroup",
+          pinned_message: {
+            message_id: 100,
+            date: Math.floor(Date.now() / 1000),
+            chat: { id: -100123456789 },
+            from: { id: 123, first_name: "User" },
+            text: "Pinned message content",
+          },
+        });
+
+        const result = await adapter.getPins("-100123456789");
+
+        expect(result).toHaveLength(1);
+        expect(mockBotInstance.getChat).toHaveBeenCalledWith("-100123456789");
+      });
+
+      it("should return empty array when no pinned messages", async () => {
+        mockBotInstance.getChat.mockResolvedValue({
+          id: -100123456789,
+          type: "supergroup",
+          // No pinned_message property
+        });
+
+        const result = await adapter.getPins("-100123456789");
+
+        expect(result).toEqual([]);
+        expect(mockBotInstance.getChat).toHaveBeenCalledWith("-100123456789");
+      });
+
+      it("should return empty array when pinned_message is null", async () => {
+        mockBotInstance.getChat.mockResolvedValue({
+          id: -100123456789,
+          type: "supergroup",
+          pinned_message: null,
+        });
+
+        const result = await adapter.getPins("-100123456789");
+
+        expect(result).toEqual([]);
+      });
+
+      it("should throw error when bot not initialized", async () => {
+        const uninitializedAdapter = new TelegramAdapter();
+        await expect(uninitializedAdapter.getPins("-100123456789")).rejects.toThrow(
+          "Telegram bot not initialized"
+        );
+      });
+
+      it("should throw ChatNotFoundError when chat not found", async () => {
+        const error = new Error("Bad Request: chat not found") as any;
+        error.response = { statusCode: 404 };
+        mockBotInstance.getChat.mockRejectedValue(error);
+
+        await expect(adapter.getPins("@nonexistent")).rejects.toThrow("not found");
       });
     });
 

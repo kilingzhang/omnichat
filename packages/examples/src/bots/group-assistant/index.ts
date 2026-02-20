@@ -11,40 +11,49 @@ import { TelegramAdapter } from "@omnichat/telegram";
 import { DiscordAdapter } from "@omnichat/discord";
 import type { Adapter } from "@omnichat/core";
 import type { BotContext } from "./types.js";
+import { hasTelegramBotInternal as checkTelegramInternal, hasDiscordClientInternal as checkDiscordInternal, hasDiscordGuildAccess } from "./types.js";
 import { loadConfig } from "../../config.js";
 import { getCommands } from "./commands/index.js";
 import { cleanCommandText, shouldProcessInGroup, setBotConfig } from "./utils/validators.js";
 import { handleCallbackQuery } from "./handlers/callback-handler.js";
 import { handleKeyboardButtonClick } from "./handlers/keyboard-handler.js";
 import { DISPLAY_LIMITS, TIME_MS } from "./constants.js";
-
-// ============================================================================
-// Platform-Specific Adapter Types
-// ============================================================================
-
-/** Telegram bot instance interface */
-interface TelegramBot {
-  getMe(): Promise<{ username?: string }>;
-}
-
-/** Discord client interface */
-interface DiscordClient {
-  user: {
-    id: string;
-    username: string;
-  } | null;
-}
+import { PollService } from "./services/poll-service.js";
+import { StatsService } from "./services/stats-service.js";
 
 // ============================================================================
 // Types
 // ============================================================================
+
+/** Telegram-specific bot configuration */
+interface TelegramBotConfig {
+  apiToken?: string;
+  polling?: boolean;
+}
+
+/** Discord-specific bot configuration */
+interface DiscordBotConfig {
+  botToken?: string;
+  clientId?: string;
+  intents?: string[];
+}
+
+/** External bot configuration from environment */
+interface ExternalBotConfig {
+  id: string;
+  name?: string;
+  platform: string;
+  enabled?: boolean;
+  telegram?: TelegramBotConfig;
+  discord?: DiscordBotConfig;
+}
 
 interface BotInstance {
   id: string;
   name: string;
   sdk: SDK;
   adapter: Adapter;
-  config: any;
+  config: ExternalBotConfig;
 }
 
 // ============================================================================
@@ -138,11 +147,15 @@ class UniversalBotManager {
       if (telegramAdapter) {
         try {
           // Access underlying bot instance for platform-specific info
-          const bot = (telegramAdapter as unknown as { bot: TelegramBot }).bot;
-          if (bot) {
-            const botInfo = await bot.getMe();
-            if (botInfo?.username) {
-              botName = botInfo.username;
+          // Note: This accesses internal adapter structure not exposed through public API
+          // Using type guard for safer type narrowing
+          if (checkTelegramInternal(telegramAdapter)) {
+            const bot = telegramAdapter.bot;
+            if (bot) {
+              const botInfo = await bot.getMe();
+              if (botInfo?.username) {
+                botName = botInfo.username;
+              }
             }
           }
         } catch (error) {
@@ -172,9 +185,10 @@ class UniversalBotManager {
       adapter = sdk.getAdapter(PLATFORMS.DISCORD)!;
 
       // Get bot username and ID from Discord
-      // Access private properties for platform-specific info
-      const discordInternal = adapter as unknown as { client: DiscordClient; onInteraction?: (handler: (interaction: unknown) => Promise<void>) => void };
-      if (discordInternal.client?.user) {
+      // Note: This accesses internal adapter structure not exposed through public API
+      // Using type guard for safer type narrowing
+      const discordInternal = checkDiscordInternal(adapter) ? adapter : null;
+      if (discordInternal?.client?.user) {
         botName = discordInternal.client.user.username;
       }
 
@@ -189,7 +203,7 @@ class UniversalBotManager {
 
       // Register interaction handler BEFORE registering commands
       // This ensures we can respond to interactions during command registration
-      if (typeof discordInternal.onInteraction === "function") {
+      if (discordInternal && typeof discordInternal.onInteraction === "function") {
         discordInternal.onInteraction(async (interaction: unknown) => {
           await this.handleDiscordInteraction(interaction, botInstance);
         });
@@ -221,8 +235,9 @@ class UniversalBotManager {
     const botInstance = this.bots.get(config.id)!;
 
     // Set bot configuration for mention detection
-    const discordBotId = config.platform === PLATFORMS.DISCORD
-      ? (adapter as unknown as { client: DiscordClient }).client?.user?.id
+    // Note: Access internal Discord client to get bot ID for mention detection
+    const discordBotId = config.platform === PLATFORMS.DISCORD && checkDiscordInternal(adapter)
+      ? adapter.client?.user?.id
       : undefined;
     setBotConfig(config.id, botName, discordBotId);
 
@@ -297,6 +312,15 @@ class UniversalBotManager {
       if (!shouldProcess) {
         console.log("⏭️  Skipping message (non-command without @ mention in group)");
         return;
+      }
+
+      // Record message stats for group chats
+      if (ctx.chat?.type !== "private") {
+        StatsService.recordMessage(
+          ctx.chatId,
+          ctx.from.id,
+          ctx.from.name
+        );
       }
 
       // Auto-establish DM channel for Discord users on first interaction (on-demand)
@@ -956,28 +980,14 @@ class UniversalBotManager {
     }
 
     // Access Discord client for DM channel creation
-    interface DiscordClientWithGuilds {
-      guilds: {
-        cache: {
-          values(): Iterable<{
-            members: {
-              cache: {
-                get(id: string): { user: { bot: boolean; createDM(): Promise<void> } } | undefined;
-              };
-            };
-          }>;
-        };
-      };
-    }
-
-    const discordInternal = botInstance.adapter as unknown as { client?: DiscordClientWithGuilds };
-    if (!discordInternal?.client) {
+    // Note: This accesses internal adapter structure for guild member lookup
+    if (!hasDiscordGuildAccess(botInstance.adapter)) {
       return;
     }
 
     try {
       // Try to find the user in any shared guild and create DM channel
-      for (const guild of discordInternal.client.guilds.cache.values()) {
+      for (const guild of botInstance.adapter.client.guilds.cache.values()) {
         const member = guild.members.cache.get(userId);
         if (member && !member.user.bot) {
           await member.user.createDM();
@@ -1018,6 +1028,9 @@ class UniversalBotManager {
     console.log("");
     console.log("🛑 Shutting down all bots...");
     console.log("━━━━━━━━━━━━━━━━━━━━━━");
+
+    // Stop the scheduler
+    PollService.stopScheduler();
 
     const stats = this.getStats();
     console.log("📊 Final Statistics:");
@@ -1091,6 +1104,22 @@ async function main() {
       console.log("");
       console.log("💡 Send a message to test!");
       console.log("━━━━━━━━━━━━━━━━━━━━━━");
+
+      // Start the scheduled message scheduler
+      PollService.setSendMessageCallback(async (chatId: string, text: string) => {
+        // Find the first bot to send scheduled messages
+        // In a real implementation, you might want to store which bot created the scheduled message
+        const bots = (manager as any).bots as Map<string, BotInstance>;
+        const firstBot = bots.values().next().value;
+        if (firstBot) {
+          try {
+            await firstBot.sdk.send(firstBot.adapter.platform, { text }, { to: chatId });
+          } catch (error) {
+            console.error(`❌ Failed to send scheduled message to ${chatId}:`, error);
+          }
+        }
+      });
+      PollService.startScheduler();
     }
   } catch (error: any) {
     console.error("");

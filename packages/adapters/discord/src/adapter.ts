@@ -16,7 +16,16 @@ import type {
   ReplyReference,
 } from "@omnichat/core";
 import type { Capabilities } from "@omnichat/core";
-import { defaultCapabilities, Logger, LogLevel } from "@omnichat/core";
+import {
+  BaseAdapter,
+  Logger,
+  LogLevel,
+  ChatAction,
+  AuthenticationError,
+  ChatNotFoundError,
+  NetworkError,
+  APICallError,
+} from "@omnichat/core";
 
 /**
  * Discord adapter configuration
@@ -267,17 +276,15 @@ export interface DiscordActionRow {
 /**
  * Discord adapter
  */
-export class DiscordAdapter implements FullAdapter {
+export class DiscordAdapter extends BaseAdapter implements FullAdapter {
   readonly platform = "discord";
 
   private client: any; // Discord.Client from discord.js
-  private config?: DiscordConfig;
-  private messageCallback?: (message: Message) => void;
+  private discordConfig?: DiscordConfig;
   private interactionCallback?: InteractionHandler;
   private errorCallback?: (error: Error) => void;
   private interactionCache: Map<string, DiscordInteraction>;
-  private capabilities: Capabilities;
-  private logger: Logger;
+  protected capabilities: Capabilities;
 
   // Bound event handlers for proper cleanup
   private boundMessageHandler?: (msg: any) => void;
@@ -288,8 +295,8 @@ export class DiscordAdapter implements FullAdapter {
   /** @internal Test-only property to inject mock discord.js module */
   _testDiscordModule?: any;
 
-  constructor() {
-    this.logger = new Logger("DiscordAdapter", LogLevel.INFO);
+  constructor(logLevel: LogLevel = LogLevel.INFO) {
+    super(logLevel);
     this.interactionCache = new Map();
     this.capabilities = {
       base: { sendText: true, sendMedia: true, receive: true },
@@ -333,27 +340,24 @@ export class DiscordAdapter implements FullAdapter {
         videoChat: false,
         stories: false,
         customEmoji: false,
-        webhooks: true,
+        webhooks: false,
         menuButton: false,
       },
     };
   }
 
-  async init(config: AdapterConfig): Promise<void> {
-    this.config = config as DiscordConfig;
+  protected override async onInit(config: AdapterConfig): Promise<void> {
+    this.discordConfig = config as DiscordConfig;
 
-    if (!this.config.botToken) {
-      throw new Error("Discord bot token is required");
-    }
-
-    this.logger.info("Initializing Discord adapter...");
+    // Use BaseAdapter's requireConfigKey for validation
+    this.requireConfigKey(config, 'botToken', 'Discord bot token is required');
 
     try {
       // Dynamically import discord.js (or use test mock if provided)
       const Discord: any = this._testDiscordModule || await import("discord.js");
 
       // Use all intents to monitor all events
-      const intents = this.config.intents || [
+      const intents = this.discordConfig.intents || [
         Discord.GatewayIntentBits.Guilds,
         Discord.GatewayIntentBits.GuildMembers,
         Discord.GatewayIntentBits.GuildModeration,
@@ -392,17 +396,17 @@ export class DiscordAdapter implements FullAdapter {
         }
       };
 
-      // Register message handler
-      this.client.on("messageCreate", this.boundMessageHandler);
-      this.client.on("messageReactionAdd", this.boundReactionHandler);
+      // Register message handler using BaseAdapter's registerEventHandler
+      this.registerEventHandler(this.client, "messageCreate", this.boundMessageHandler);
+      this.registerEventHandler(this.client, "messageReactionAdd", this.boundReactionHandler);
 
       // Register interaction handlers
-      if (this.config.handleInteractions !== false) {
+      if (this.discordConfig.handleInteractions !== false) {
         this.boundInteractionHandler = (interaction: any) => this.handleInteraction(interaction);
-        this.client.on("interactionCreate", this.boundInteractionHandler);
+        this.registerEventHandler(this.client, "interactionCreate", this.boundInteractionHandler);
       }
 
-      this.client.on("error", this.boundErrorHandler);
+      this.registerEventHandler(this.client, "error", this.boundErrorHandler);
 
       // Log when client is ready
       this.client.once("ready", () => {
@@ -412,8 +416,7 @@ export class DiscordAdapter implements FullAdapter {
       });
 
       // Login
-      await this.client.login(this.config.botToken);
-      this.logger.info("Discord adapter initialized successfully");
+      await this.client.login(this.discordConfig.botToken);
     } catch (error: unknown) {
       // Type guard for Node.js error with code property
       const isNodeError = (err: unknown): err is { code: string } => {
@@ -606,9 +609,18 @@ export class DiscordAdapter implements FullAdapter {
         chatId: channelId,
         timestamp: result.createdTimestamp || Date.now(),
       };
-    } catch (error) {
+    } catch (error: any) {
+      if (error.status === 401 || error.code === 50001) {
+        throw new AuthenticationError("Invalid bot token or insufficient permissions", { cause: error });
+      }
+      if (error.status === 404 || error.code === 10003) {
+        throw new ChatNotFoundError(channelId);
+      }
+      if (error.code === 'ETIMEDOUT' || error.code === 'ECONNREFUSED') {
+        throw new NetworkError(`Network error: ${error.message}`, { cause: error });
+      }
       this.logger.error(`Failed to send message to channel ${channelId}`, error);
-      throw error;
+      throw new APICallError(`Discord API error: ${error.message}`, { cause: error });
     }
   }
 
@@ -641,9 +653,18 @@ export class DiscordAdapter implements FullAdapter {
         chatId: channelId,
         timestamp: result.createdTimestamp || Date.now(),
       };
-    } catch (error) {
+    } catch (error: any) {
+      if (error.status === 401 || error.code === 50001) {
+        throw new AuthenticationError("Invalid bot token or insufficient permissions", { cause: error });
+      }
+      if (error.status === 404 || error.code === 10003) {
+        throw new ChatNotFoundError(channelId);
+      }
+      if (error.code === 'ETIMEDOUT' || error.code === 'ECONNREFUSED') {
+        throw new NetworkError(`Network error: ${error.message}`, { cause: error });
+      }
       this.logger.error(`Failed to reply to message ${messageId}`, error);
-      throw error;
+      throw new APICallError(`Discord API error: ${error.message}`, { cause: error });
     }
   }
 
@@ -671,9 +692,18 @@ export class DiscordAdapter implements FullAdapter {
         chatId: channelId,
         timestamp: result.editedTimestamp || result.createdTimestamp || Date.now(),
       };
-    } catch (error) {
+    } catch (error: any) {
+      if (error.status === 401 || error.code === 50001) {
+        throw new AuthenticationError("Invalid bot token or insufficient permissions", { cause: error });
+      }
+      if (error.status === 404 || error.code === 10003) {
+        throw new ChatNotFoundError(channelId);
+      }
+      if (error.code === 'ETIMEDOUT' || error.code === 'ECONNREFUSED') {
+        throw new NetworkError(`Network error: ${error.message}`, { cause: error });
+      }
       this.logger.error(`Failed to edit message ${messageId}`, error);
-      throw error;
+      throw new APICallError(`Discord API error: ${error.message}`, { cause: error });
     }
   }
 
@@ -689,9 +719,18 @@ export class DiscordAdapter implements FullAdapter {
       const message = await channel.messages.fetch(messageId);
       await message.delete();
       this.logger.info(`Message ${messageId} deleted successfully`);
-    } catch (error) {
+    } catch (error: any) {
+      if (error.status === 401 || error.code === 50001) {
+        throw new AuthenticationError("Invalid bot token or insufficient permissions", { cause: error });
+      }
+      if (error.status === 404 || error.code === 10003) {
+        throw new ChatNotFoundError(channelId);
+      }
+      if (error.code === 'ETIMEDOUT' || error.code === 'ECONNREFUSED') {
+        throw new NetworkError(`Network error: ${error.message}`, { cause: error });
+      }
       this.logger.error(`Failed to delete message ${messageId}`, error);
-      throw error;
+      throw new APICallError(`Discord API error: ${error.message}`, { cause: error });
     }
   }
 
@@ -776,7 +815,64 @@ export class DiscordAdapter implements FullAdapter {
   }
 
   async sendSticker(target: string, stickerId: string, options?: SendOptions): Promise<SendResult> {
-    throw new Error("Discord stickers are not supported in this adapter yet");
+    if (!this.client) {
+      throw new Error("Discord client not initialized");
+    }
+
+    const channelId = target.startsWith("channel:") ? target.replace("channel:", "") : target;
+
+    try {
+      const channel = await this.client.channels.fetch(channelId);
+      if (!channel || !('send' in channel)) {
+        throw new ChatNotFoundError(target);
+      }
+      const sticker = await this.client.stickers.fetch(stickerId);
+      const msg = await (channel as any).send({ stickers: [sticker] });
+
+      this.logger.info(`Sticker sent successfully. ID: ${msg.id}`);
+
+      return {
+        platform: this.platform,
+        messageId: `${channelId}:${msg.id}`,
+        chatId: channelId,
+        timestamp: msg.createdTimestamp || Date.now(),
+      };
+    } catch (error: any) {
+      if (error.status === 404 || error.code === 10003) {
+        throw new ChatNotFoundError(target);
+      }
+      if (error.code === 'ETIMEDOUT' || error.code === 'ECONNREFUSED') {
+        throw new NetworkError(`Network error: ${error.message}`, { cause: error });
+      }
+      this.logger.error(`Failed to send sticker to channel ${channelId}`, error);
+      throw new APICallError(`Discord API error: ${error.message}`, { cause: error });
+    }
+  }
+
+  /**
+   * Send a chat action (Discord only supports typing indicator)
+   */
+  async sendChatAction(target: string, action: ChatAction): Promise<void> {
+    if (action !== 'typing') {
+      // Discord only supports typing indicator
+      return;
+    }
+
+    if (!this.client) {
+      throw new Error("Discord client not initialized");
+    }
+
+    const channelId = target.startsWith("channel:") ? target.replace("channel:", "") : target;
+
+    try {
+      const channel = await this.client.channels.fetch(channelId);
+      if (channel && 'sendTyping' in channel) {
+        await (channel as any).sendTyping();
+      }
+    } catch (error: any) {
+      // Silently ignore typing indicator errors - not critical
+      this.logger.debug(`Failed to send typing indicator: ${error.message}`);
+    }
   }
 
 
@@ -2323,23 +2419,9 @@ export class DiscordAdapter implements FullAdapter {
     return this.capabilities;
   }
 
-  async destroy(): Promise<void> {
-    this.logger.info("Destroying Discord adapter...");
-
-    // Remove event listeners before destroying client
+  protected override async onDestroy(): Promise<void> {
+    // Destroy the Discord client
     if (this.client) {
-      if (this.boundMessageHandler) {
-        this.client.off("messageCreate", this.boundMessageHandler);
-      }
-      if (this.boundReactionHandler) {
-        this.client.off("messageReactionAdd", this.boundReactionHandler);
-      }
-      if (this.boundInteractionHandler) {
-        this.client.off("interactionCreate", this.boundInteractionHandler);
-      }
-      if (this.boundErrorHandler) {
-        this.client.off("error", this.boundErrorHandler);
-      }
       await this.client.destroy();
       this.client = null;
     }
@@ -2350,11 +2432,9 @@ export class DiscordAdapter implements FullAdapter {
     this.boundInteractionHandler = undefined;
     this.boundErrorHandler = undefined;
 
-    this.messageCallback = undefined;
     this.interactionCallback = undefined;
     this.errorCallback = undefined;
     this.interactionCache.clear();
-    this.logger.info("Discord adapter destroyed");
   }
 
   /**

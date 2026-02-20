@@ -25,6 +25,9 @@ const createMockDiscordClient = () => ({
   guilds: {
     fetch: vi.fn(),
   },
+  stickers: {
+    fetch: vi.fn(),
+  },
   fetchWebhook: vi.fn(),
   fetchInvite: vi.fn(),
   application: {
@@ -1051,9 +1054,125 @@ describe("DiscordAdapter", () => {
       await adapter.init({ botToken: "test_token" });
     });
 
-    it("should throw error - stickers not supported", async () => {
-      await expect(adapter.sendSticker("123456789", "sticker_id_123")).rejects.toThrow(
-        "Discord stickers are not supported"
+    it("should send sticker successfully", async () => {
+      const mockChannel = {
+        send: vi.fn().mockResolvedValue({
+          id: "sticker_message_id",
+          createdTimestamp: Date.now(),
+        }),
+      };
+      mockClient.channels.fetch.mockResolvedValue(mockChannel);
+      mockClient.stickers.fetch.mockResolvedValue({ id: "sticker_id_123" });
+
+      const result = await adapter.sendSticker("123456789", "sticker_id_123");
+
+      expect(result.messageId).toBe("123456789:sticker_message_id");
+      expect(result.chatId).toBe("123456789");
+      expect(mockChannel.send).toHaveBeenCalledWith({ stickers: [{ id: "sticker_id_123" }] });
+    });
+
+    it("should throw ChatNotFoundError when channel not found", async () => {
+      const error = new Error("Unknown Channel") as any;
+      error.code = 10003;
+      mockClient.channels.fetch.mockRejectedValue(error);
+
+      await expect(adapter.sendSticker("invalid_channel", "sticker_id_123")).rejects.toThrow(
+        'Chat "invalid_channel" not found'
+      );
+    });
+
+    it("should throw error when client not initialized", async () => {
+      const uninitializedAdapter = new DiscordAdapter();
+      await expect(uninitializedAdapter.sendSticker("123", "sticker_id")).rejects.toThrow(
+        "Discord client not initialized"
+      );
+    });
+
+    it("should strip channel: prefix from target", async () => {
+      const mockChannel = {
+        send: vi.fn().mockResolvedValue({
+          id: "sticker_message_id",
+          createdTimestamp: Date.now(),
+        }),
+      };
+      mockClient.channels.fetch.mockResolvedValue(mockChannel);
+      mockClient.stickers.fetch.mockResolvedValue({ id: "sticker_id_123" });
+
+      await adapter.sendSticker("channel:123456789", "sticker_id_123");
+
+      expect(mockClient.channels.fetch).toHaveBeenCalledWith("123456789");
+    });
+
+    it("should throw NetworkError on network failure", async () => {
+      const error = new Error("Connection refused") as any;
+      error.code = "ECONNREFUSED";
+      mockClient.channels.fetch.mockRejectedValue(error);
+
+      await expect(adapter.sendSticker("123456789", "sticker_id_123")).rejects.toThrow("Network error");
+    });
+  });
+
+  describe("sendChatAction", () => {
+    beforeEach(async () => {
+      await adapter.init({ botToken: "test_token" });
+    });
+
+    it("should send typing indicator for typing action", async () => {
+      const mockChannel = {
+        sendTyping: vi.fn().mockResolvedValue(undefined),
+      };
+      mockClient.channels.fetch.mockResolvedValue(mockChannel);
+
+      await adapter.sendChatAction("123456789", "typing");
+
+      expect(mockClient.channels.fetch).toHaveBeenCalledWith("123456789");
+      expect(mockChannel.sendTyping).toHaveBeenCalled();
+    });
+
+    it("should ignore non-typing actions (Discord only supports typing)", async () => {
+      const mockChannel = {
+        sendTyping: vi.fn().mockResolvedValue(undefined),
+      };
+      mockClient.channels.fetch.mockResolvedValue(mockChannel);
+
+      // Discord only supports typing, other actions should be ignored
+      await adapter.sendChatAction("123456789", "upload_photo");
+
+      expect(mockChannel.sendTyping).not.toHaveBeenCalled();
+    });
+
+    it("should strip channel: prefix from target", async () => {
+      const mockChannel = {
+        sendTyping: vi.fn().mockResolvedValue(undefined),
+      };
+      mockClient.channels.fetch.mockResolvedValue(mockChannel);
+
+      await adapter.sendChatAction("channel:123456789", "typing");
+
+      expect(mockClient.channels.fetch).toHaveBeenCalledWith("123456789");
+    });
+
+    it("should silently ignore errors (not critical)", async () => {
+      mockClient.channels.fetch.mockRejectedValue(new Error("Channel not found"));
+
+      // Should not throw - typing indicator errors are not critical
+      await expect(adapter.sendChatAction("123456789", "typing")).resolves.toBeUndefined();
+    });
+
+    it("should handle channel without sendTyping method", async () => {
+      const mockChannel = {
+        // No sendTyping method
+      };
+      mockClient.channels.fetch.mockResolvedValue(mockChannel);
+
+      // Should not throw
+      await expect(adapter.sendChatAction("123456789", "typing")).resolves.toBeUndefined();
+    });
+
+    it("should throw error when client not initialized", async () => {
+      const uninitializedAdapter = new DiscordAdapter();
+      await expect(uninitializedAdapter.sendChatAction("123", "typing")).rejects.toThrow(
+        "Discord client not initialized"
       );
     });
   });
@@ -1099,7 +1218,7 @@ describe("DiscordAdapter", () => {
       const result = await adapter.sendWithButtons(
         "123456789",
         "Choose an option",
-        [[{ label: "Yes", style: 3, customId: "yes" }]]
+        [{ label: "Yes", style: 3, customId: "yes" }]
       );
 
       expect(result.messageId).toBeDefined();

@@ -70,13 +70,10 @@ class SessionStore {
   }
 }
 
-// Global session store
-const globalStore = new SessionStore();
-
 /**
  * Create session middleware
  */
-export function createSessionMiddleware(config: SessionMiddlewareConfig = {}): ContextMiddleware {
+export function createSessionMiddleware(config: SessionMiddlewareConfig = {}): ContextMiddleware & { destroy: () => void } {
   const {
     enabled = true,
     ttl = 60 * 60 * 1000, // 1 hour default
@@ -86,11 +83,18 @@ export function createSessionMiddleware(config: SessionMiddlewareConfig = {}): C
     deleteSession,
   } = config;
 
+  // Create local store instance for this middleware
+  const localStore = new SessionStore();
+
+  // Base middleware for disabled case
+  const disabledMiddleware: ContextMiddleware & { destroy: () => void } = async (_ctx, next) => next();
+  disabledMiddleware.destroy = () => {};
+
   if (!enabled) {
-    return async (_ctx, next) => next();
+    return disabledMiddleware;
   }
 
-  return async (ctx: BaseContext, next: () => Promise<void>) => {
+  const middleware = async (ctx: BaseContext, next: () => Promise<void>) => {
     // Cast to extended context for middleware extensions
     const extCtx = ctx as ExtendedContext;
 
@@ -115,8 +119,8 @@ export function createSessionMiddleware(config: SessionMiddlewareConfig = {}): C
         };
       }
     } else {
-      // Use in-memory store
-      session = globalStore.get(sessionKey);
+      // Use local in-memory store
+      session = localStore.get(sessionKey);
     }
 
     // Create new session if not exists
@@ -153,7 +157,7 @@ export function createSessionMiddleware(config: SessionMiddlewareConfig = {}): C
       if (deleteSession) {
         await deleteSession(sessionKey);
       } else {
-        globalStore.delete(sessionKey);
+        localStore.delete(sessionKey);
       }
     };
 
@@ -166,10 +170,17 @@ export function createSessionMiddleware(config: SessionMiddlewareConfig = {}): C
       } else {
         session.updatedAt = Date.now();
         session.expiresAt = Date.now() + ttl;
-        globalStore.set(sessionKey, session);
+        localStore.set(sessionKey, session);
       }
     }
   };
+
+  // Add destroy method to middleware
+  (middleware as ContextMiddleware & { destroy: () => void }).destroy = () => {
+    localStore.destroy();
+  };
+
+  return middleware as ContextMiddleware & { destroy: () => void };
 }
 
 /**
@@ -205,4 +216,4 @@ export async function clearSession(ctx: BaseContext): Promise<void> {
 /**
  * Session store for external use
  */
-export { globalStore as sessionStore, SessionStore };
+export { SessionStore };
