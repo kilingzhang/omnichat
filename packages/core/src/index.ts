@@ -341,3 +341,66 @@ export {
   ExtendedEventEmitter,
   createExtendedEventEmitter,
 } from "./filter/index.js";
+
+// Command Registry
+export { CommandRegistry } from "./commands/index.js";
+export {
+  CommandValidationError,
+  TelegramCommandAdapter,
+  DiscordCommandAdapter,
+  UniversalCommandRouter,
+  createTelegramAdapter,
+  createDiscordAdapter,
+  createCommandRouter,
+  type UnifiedCommand,
+  type UnifiedCommandOption,
+  type CommandOptionType,
+  type CommandOptionChoice,
+  type CommandContext as RegistryCommandContext,
+  type CommandHandler as RegistryCommandHandler,
+  type CommandUsage,
+  type CommandRegistryOptions,
+  type CommandRegistrationResult,
+  type CommandExecutionResult,
+  type ParsedCommand,
+  type TelegramBotCommand,
+  type DiscordSlashCommand,
+  type DiscordCommandOption,
+  type ParsedCommandData,
+} from "./commands/index.js";
+
+// Interactions
+export {
+  InteractionRegistry,
+  ResponseBuilder,
+  ButtonBuilder,
+  SelectMenuBuilder,
+  createInteractionRegistry,
+  response,
+  button,
+  selectMenu,
+  INTERACTION_CAPABILITIES,
+} from "./interactions/index.js";
+export type {
+  ButtonStyle,
+  UnifiedButton,
+  ButtonRow,
+  InteractionSelectOption,
+  SelectMenuType,
+  UnifiedSelectMenu,
+  TextInputStyle,
+  ModalTextInput,
+  UnifiedModal,
+  InteractionType,
+  InteractionContext,
+  ButtonInteractionContext,
+  SelectInteractionContext,
+  ModalInteractionContext,
+  AnyInteractionContext,
+  InteractionReplyContent,
+  InteractionEmbed,
+  InteractionHandler,
+  InteractionFilter,
+  InteractionRegistrationOptions,
+  InteractionPlatform,
+} from "./interactions/index.js";

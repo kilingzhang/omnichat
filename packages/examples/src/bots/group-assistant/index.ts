@@ -4,57 +4,24 @@
  * Always uses multi-bot architecture (single bot is just an array of 1)
  *
  * Uses Context API for cleaner message handling
+ * Uses unified Command Registry for cross-platform commands
  */
 
-import { SDK, createAutoSaveMediaMiddleware, type BaseContext, PLATFORMS, PLATFORM_ICONS, BOT_LIMITS, DISCORD_LIMITS } from "@omnichat/core";
+import { SDK, createAutoSaveMediaMiddleware, type BaseContext, type Adapter, PLATFORMS, PLATFORM_ICONS, BOT_LIMITS, CommandRegistry } from "@omnichat/core";
 import { TelegramAdapter } from "@omnichat/telegram";
 import { DiscordAdapter } from "@omnichat/discord";
-import type { Adapter } from "@omnichat/core";
-import type { BotContext } from "./types.js";
+import type { BotContext, BotInstance } from "./types.js";
 import { hasTelegramBotInternal as checkTelegramInternal, hasDiscordClientInternal as checkDiscordInternal, hasDiscordGuildAccess } from "./types.js";
 import { loadConfig } from "../../config.js";
-import { getCommands } from "./commands/index.js";
+import { getCommandMap, unifiedCommands } from "./unified-commands.js";
 import { cleanCommandText, shouldProcessInGroup, setBotConfig } from "./utils/validators.js";
+import { registerTelegramCommands, registerDiscordCommands } from "./utils/command-registration.js";
 import { handleCallbackQuery } from "./handlers/callback-handler.js";
 import { handleKeyboardButtonClick } from "./handlers/keyboard-handler.js";
-import { DISPLAY_LIMITS, TIME_MS } from "./constants.js";
+import { handleDiscordInteraction } from "./handlers/discord-interaction.js";
+import { TIME_MS } from "./constants.js";
 import { PollService } from "./services/poll-service.js";
 import { StatsService } from "./services/stats-service.js";
-
-// ============================================================================
-// Types
-// ============================================================================
-
-/** Telegram-specific bot configuration */
-interface TelegramBotConfig {
-  apiToken?: string;
-  polling?: boolean;
-}
-
-/** Discord-specific bot configuration */
-interface DiscordBotConfig {
-  botToken?: string;
-  clientId?: string;
-  intents?: string[];
-}
-
-/** External bot configuration from environment */
-interface ExternalBotConfig {
-  id: string;
-  name?: string;
-  platform: string;
-  enabled?: boolean;
-  telegram?: TelegramBotConfig;
-  discord?: DiscordBotConfig;
-}
-
-interface BotInstance {
-  id: string;
-  name: string;
-  sdk: SDK;
-  adapter: Adapter;
-  config: ExternalBotConfig;
-}
 
 // ============================================================================
 // Bot Manager
@@ -64,8 +31,23 @@ class UniversalBotManager {
   private bots: Map<string, BotInstance> = new Map();
   private messageCount = 0;
   private startTime = Date.now();
-  private commands = getCommands();
+  private commandRegistry: CommandRegistry;
+  private commands = getCommandMap(); // 兼容旧代码
   private dmChannelsEstablished = new Set<string>(); // Track users with established DM channels
+
+  constructor() {
+    // 初始化统一命令注册表
+    this.commandRegistry = new CommandRegistry({
+      prefix: "/",
+      enableHelp: true,
+    });
+
+    // 注册所有统一命令
+    this.commandRegistry.registerAll(unifiedCommands).then(results => {
+      const successCount = results.filter(r => r.success).length;
+      console.log(`📋 Unified Command Registry: ${successCount} commands registered`);
+    });
+  }
 
   /**
    * Initialize multiple bots from config
@@ -164,7 +146,7 @@ class UniversalBotManager {
       }
 
       // Register Telegram commands (for auto-complete menu)
-      await this.registerTelegramCommands(telegramAdapter);
+      await registerTelegramCommands(telegramAdapter);
     } else if (config.platform === PLATFORMS.DISCORD) {
       sdk = new SDK({
         adapters: {
@@ -205,13 +187,13 @@ class UniversalBotManager {
       // This ensures we can respond to interactions during command registration
       if (discordInternal && typeof discordInternal.onInteraction === "function") {
         discordInternal.onInteraction(async (interaction: unknown) => {
-          await this.handleDiscordInteraction(interaction, botInstance);
+          await handleDiscordInteraction(interaction, botInstance, this.commands);
         });
         console.log("✅ Discord interaction handler registered");
       }
 
       // Auto-register slash commands on startup
-      await this.registerDiscordCommands(adapter as DiscordAdapter);
+      await registerDiscordCommands(adapter as DiscordAdapter);
 
       // Store bot instance
       this.bots.set(config.id, botInstance);
@@ -424,547 +406,6 @@ class UniversalBotManager {
         console.error("Stack:", error.stack);
       }
       console.error("━━━━━━━━━━━━━━━━━━━━━━");
-    }
-  }
-
-  /**
-   * Handle Discord interactions (slash commands, buttons, menus, etc.)
-   */
-  private async handleDiscordInteraction(interaction: any, botInstance: BotInstance): Promise<void> {
-    const Discord = await import("discord.js");
-
-    console.log("🎮 Discord Interaction:");
-    console.log("   Type:", interaction.type);
-
-    // Get the raw discord.js interaction object
-    const rawInteraction = interaction.raw;
-    if (!rawInteraction) {
-      console.error("❌ No raw interaction available");
-      return;
-    }
-
-    // Handle slash commands
-    if (interaction.type === Discord.InteractionType.ApplicationCommand) {
-      const commandName = rawInteraction.commandName;
-      console.log("   Command:", commandName);
-
-      // Map slash commands to bot commands
-      const commandMap: Record<string, string> = {
-        "start": "/start",
-        "help": "/help",
-        "id": "/id",
-        "info": "/info",
-        "welcome": "/welcome",
-        "rules": "/rules",
-        "announce": "/announce",
-        "stats": "/stats",
-        "warn": "/warn",
-        "mute": "/mute",
-        "kick": "/kick",
-        "ban": "/ban",
-        "poll": "/poll",
-        "note": "/note",
-        "dm": "/dm",
-        "buttons": "/buttons",
-        "selectmenu": "/selectmenu",
-        "modal": "/modal",
-        "embed": "/embed",
-        "caps": "/caps",
-      };
-
-      // User context menu commands
-      if (rawInteraction.isUserContextMenuCommand?.()) {
-        const targetUser = rawInteraction.targetUser;
-        if (commandName === "查看用户信息") {
-          await rawInteraction.deferReply();
-          await rawInteraction.editReply({
-            content: [
-              `👤 用户信息`,
-              "",
-              `📛 用户名: ${targetUser.username}`,
-              `🆔 ID: ${targetUser.id}`,
-              `🤖 Bot: ${targetUser.bot ? "是" : "否"}`,
-              `📅 创建时间: ${targetUser.createdAt.toISOString().split("T")[0]}`,
-            ].join("\n"),
-          });
-          return;
-        }
-      }
-
-      // Message context menu commands
-      if (rawInteraction.isMessageContextMenuCommand?.()) {
-        const targetMessage = rawInteraction.targetMessage;
-        if (commandName === "引用消息") {
-          await rawInteraction.deferReply();
-          await rawInteraction.editReply({
-            content: [
-              `💬 引用消息`,
-              "",
-              `👤 作者: ${targetMessage.author.username}`,
-              `📝 内容: ${targetMessage.content?.substring(0, DISPLAY_LIMITS.MESSAGE_PREVIEW_LENGTH) || "[媒体/嵌入]"}`,
-              `📅 时间: ${targetMessage.createdAt.toLocaleString()}`,
-            ].join("\n"),
-          });
-          return;
-        }
-        if (commandName === "翻译消息") {
-          await rawInteraction.deferReply();
-          await rawInteraction.editReply({
-            content: `🌐 翻译功能开发中...\n\n原文: ${targetMessage.content?.substring(0, DISPLAY_LIMITS.TRANSLATION_PREVIEW_LENGTH) || "[无文本]"}`,
-          });
-          return;
-        }
-      }
-
-      // Regular slash commands
-      const botCommand = commandMap[commandName];
-      if (botCommand && this.commands[botCommand]) {
-        // Defer the reply first
-        await rawInteraction.deferReply();
-
-        // Extract slash command options and build full command text
-        let fullCommandText = botCommand;
-        if (rawInteraction.options && typeof rawInteraction.options.data !== 'undefined') {
-          const optionsData = rawInteraction.options.data;
-          if (Array.isArray(optionsData) && optionsData.length > 0) {
-            // For poll and other multi-arg commands, concatenate all option values
-            const optionValues = optionsData.map((opt: any) => {
-              // Handle different option types
-              if (opt.value !== undefined) return String(opt.value);
-              return '';
-            }).filter(Boolean).join(' ');
-            if (optionValues) {
-              fullCommandText = `${botCommand} ${optionValues}`;
-            }
-          }
-          // Handle subcommands
-          if (rawInteraction.options.getSubcommand) {
-            try {
-              const subcommand = rawInteraction.options.getSubcommand(false);
-              if (subcommand) {
-                fullCommandText = `${botCommand} ${subcommand}`;
-              }
-            } catch {
-              // No subcommand, ignore
-            }
-          }
-        }
-
-        console.log("   Full command text:", fullCommandText);
-
-        // Create a synthetic context for the command handler
-        const syntheticContext: any = {
-          platform: PLATFORMS.DISCORD,
-          messageId: interaction.id,
-          chatId: interaction.channelId || interaction.user.id,
-          chat: {
-            id: interaction.channelId || interaction.user.id,
-            type: interaction.guildId ? "channel" : "private",
-          },
-          from: {
-            id: interaction.user.id,
-            name: interaction.user.username,
-          },
-          text: fullCommandText,
-          timestamp: Date.now(),
-          message: {
-            platform: PLATFORMS.DISCORD,
-            type: "text",
-            from: {
-              id: interaction.user.id,
-              name: interaction.user.username,
-              type: "user",
-            },
-            to: {
-              id: interaction.channelId || interaction.user.id,
-              type: interaction.guildId ? "channel" : "user",
-            },
-            content: {
-              text: fullCommandText,
-            },
-            messageId: interaction.id,
-            timestamp: Date.now(),
-            raw: rawInteraction,
-          },
-          sdk: botInstance.sdk,
-          reply: async (content: any) => {
-            if (!rawInteraction.replied && !rawInteraction.deferred) {
-              await rawInteraction.reply({ content: content.text, ephemeral: false });
-            } else if (rawInteraction.deferred) {
-              await rawInteraction.editReply({ content: content.text });
-            } else {
-              await rawInteraction.followUp({ content: content.text, ephemeral: false });
-            }
-          },
-        };
-
-        try {
-          await this.commands[botCommand].handler(syntheticContext);
-
-          // Check if the command handler has responded via interaction
-          // If not, we need to use editReply since we already deferred
-          // Note: sdk.send sends a new message, not a reply to the interaction
-          // So we should mark the interaction as handled by sending a confirmation
-          if (!rawInteraction.replied) {
-            // The command used sdk.send which creates a new message
-            // We still need to complete the deferred reply
-            await rawInteraction.editReply({ content: "✅ 命令已执行" });
-          }
-        } catch (error: any) {
-          console.error(`❌ Error executing slash command ${commandName}:`, error);
-          if (rawInteraction.deferred && !rawInteraction.replied) {
-            await rawInteraction.editReply({ content: `❌ 执行命令时出错: ${error.message}` });
-          } else if (!rawInteraction.replied) {
-            await rawInteraction.reply({ content: `❌ 执行命令时出错: ${error.message}`, ephemeral: true });
-          }
-        }
-      } else {
-        // Unknown command
-        await rawInteraction.deferReply();
-        await rawInteraction.editReply({
-          content: `❓ 未知命令: /${commandName}\n\n使用 /help 查看所有可用命令`,
-        });
-      }
-    }
-
-    // Handle button clicks (MessageComponent interactions)
-    if (interaction.type === Discord.InteractionType.MessageComponent) {
-      const customId = rawInteraction.customId;
-      console.log("   Custom ID:", customId);
-      console.log("   Component Type:", rawInteraction.componentType);
-
-      // Handle button clicks
-      if (rawInteraction.isButton()) {
-        console.log("   🔘 Button clicked:", customId);
-
-        // Handle open_modal directly to avoid interaction timeout
-        if (customId === "open_modal") {
-          try {
-            const modalBuilder = new Discord.ModalBuilder()
-              .setCustomId("feedback_modal")
-              .setTitle("📝 反馈表单");
-
-            const nameInput = new Discord.TextInputBuilder()
-              .setCustomId("feedback_name")
-              .setLabel("你的名字")
-              .setStyle(Discord.TextInputStyle.Short)
-              .setPlaceholder("请输入你的名字")
-              .setRequired(true);
-
-            const emailInput = new Discord.TextInputBuilder()
-              .setCustomId("feedback_email")
-              .setLabel("邮箱地址")
-              .setStyle(Discord.TextInputStyle.Short)
-              .setPlaceholder("example@email.com")
-              .setRequired(false);
-
-            const messageInput = new Discord.TextInputBuilder()
-              .setCustomId("feedback_message")
-              .setLabel("反馈内容")
-              .setStyle(Discord.TextInputStyle.Paragraph)
-              .setPlaceholder("请详细描述你的反馈...")
-              .setRequired(true)
-              .setMinLength(DISCORD_LIMITS.MODAL_INPUT_MIN_LENGTH)
-              .setMaxLength(DISCORD_LIMITS.MODAL_INPUT_MAX_LENGTH);
-
-            const firstActionRow = new Discord.ActionRowBuilder<typeof nameInput>().addComponents(nameInput);
-            const secondActionRow = new Discord.ActionRowBuilder<typeof emailInput>().addComponents(emailInput);
-            const thirdActionRow = new Discord.ActionRowBuilder<typeof messageInput>().addComponents(messageInput);
-
-            modalBuilder.addComponents(firstActionRow, secondActionRow, thirdActionRow);
-
-            await rawInteraction.showModal(modalBuilder);
-            console.log("✅ Modal shown");
-          } catch (error: any) {
-            console.error("❌ Failed to show modal:", error);
-            await rawInteraction.reply({
-              content: `❌ 无法打开模态框: ${error.message}`,
-              ephemeral: true,
-            });
-          }
-        } else {
-          // Create a synthetic context for the callback handler
-          const syntheticCallbackContext: any = {
-            platform: PLATFORMS.DISCORD,
-            messageId: interaction.id,
-            chatId: interaction.channelId || interaction.user.id,
-            chat: {
-              id: interaction.channelId || interaction.user.id,
-              type: interaction.guildId ? "channel" : "private",
-            },
-            from: {
-              id: interaction.user.id,
-              name: interaction.user.username,
-            },
-            text: customId,
-            timestamp: Date.now(),
-            message: {
-              platform: PLATFORMS.DISCORD,
-              type: "callback",
-              from: {
-                id: interaction.user.id,
-                name: interaction.user.username,
-                type: "user",
-              },
-              to: {
-                id: interaction.channelId || interaction.user.id,
-                type: interaction.guildId ? "channel" : "user",
-              },
-              content: {
-                text: customId,
-              },
-              messageId: interaction.id,
-              timestamp: Date.now(),
-              raw: rawInteraction,
-            },
-            sdk: botInstance.sdk,
-            reply: async (content: any) => {
-              if (!rawInteraction.replied && !rawInteraction.deferred) {
-                await rawInteraction.reply({ content: content.text, ephemeral: false });
-              } else if (rawInteraction.deferred) {
-                await rawInteraction.editReply({ content: content.text });
-              } else {
-                await rawInteraction.followUp({ content: content.text, ephemeral: false });
-              }
-            },
-          };
-
-          // Process through callback handler
-          try {
-            await handleCallbackQuery(syntheticCallbackContext);
-          } catch (error: any) {
-            console.error(`❌ Error handling button click:`, error);
-            await rawInteraction.reply({
-              content: `❌ 处理按钮点击时出错: ${error.message}`,
-              ephemeral: true,
-            });
-          }
-        }
-      }
-
-      // Handle select menu selections
-      if (rawInteraction.isStringSelectMenu()) {
-        const selectedValues = rawInteraction.values;
-        console.log("   📋 Select menu values:", selectedValues);
-
-        await rawInteraction.reply({
-          content: `✅ 你选择了: ${selectedValues.join(", ")}`,
-          ephemeral: true,
-        });
-      }
-
-      // Handle user/role/channel select menus
-      if (rawInteraction.isUserSelectMenu()) {
-        const selectedUsers = rawInteraction.users;
-        console.log("   👥 Users selected:", selectedUsers.map((u: any) => u.username));
-
-        await rawInteraction.reply({
-          content: `✅ 你选择了用户: ${selectedUsers.map((u: any) => u.username).join(", ")}`,
-          ephemeral: true,
-        });
-      }
-
-      if (rawInteraction.isRoleSelectMenu()) {
-        const selectedRoles = rawInteraction.roles;
-        console.log("   🏷️ Roles selected:", selectedRoles.map((r: any) => r.name));
-
-        await rawInteraction.reply({
-          content: `✅ 你选择了角色: ${selectedRoles.map((r: any) => r.name).join(", ")}`,
-          ephemeral: true,
-        });
-      }
-
-      if (rawInteraction.isChannelSelectMenu()) {
-        const selectedChannels = rawInteraction.channels;
-        console.log("   📺 Channels selected:", selectedChannels.map((c: any) => c.name));
-
-        await rawInteraction.reply({
-          content: `✅ 你选择了频道: ${selectedChannels.map((c: any) => c.name).join(", ")}`,
-          ephemeral: true,
-        });
-      }
-
-      if (rawInteraction.isMentionableSelectMenu()) {
-        const selectedMentionables = rawInteraction.values;
-        console.log("   📌 Mentionables selected:", selectedMentionables);
-
-        await rawInteraction.reply({
-          content: `✅ 你选择了: ${selectedMentionables.join(", ")}`,
-          ephemeral: true,
-        });
-      }
-    }
-
-    // Handle modal submissions
-    if (interaction.type === Discord.InteractionType.ModalSubmit) {
-      const modalCustomId = rawInteraction.customId;
-      console.log("   📝 Modal submitted:", modalCustomId);
-
-      // Extract form data
-      const fields: Record<string, string> = {};
-      rawInteraction.fields.fields.forEach((field: any) => {
-        fields[field.customId] = field.value;
-      });
-
-      console.log("   📋 Form data:", fields);
-
-      if (modalCustomId === "feedback_modal") {
-        const response = [
-          "📝 反馈已收到！",
-          "",
-          `👤 姓名: ${fields["feedback_name"] || "未填写"}`,
-          `📧 邮箱: ${fields["feedback_email"] || "未填写"}`,
-          `💬 内容: ${fields["feedback_message"] || "未填写"}`,
-        ].join("\n");
-
-        await rawInteraction.reply({ content: response, ephemeral: true });
-      } else {
-        await rawInteraction.reply({
-          content: `✅ 模态框已提交\n\n数据: ${JSON.stringify(fields, null, 2)}`,
-          ephemeral: true,
-        });
-      }
-    }
-  }
-
-  /**
-   * Register Telegram commands (for auto-complete menu when typing "/")
-   */
-  private async registerTelegramCommands(telegramAdapter: any): Promise<void> {
-    if (!telegramAdapter || typeof telegramAdapter.registerCommands !== "function") {
-      console.log("⚠️  Telegram adapter does not support command registration");
-      return;
-    }
-
-    console.log("⚡ Registering Telegram commands...");
-
-    // Telegram commands: name (without /) and description
-    // These appear in the auto-complete menu when user types "/"
-    const commands = [
-      // Basic commands
-      { name: "start", description: "欢迎消息和使用指南" },
-      { name: "help", description: "显示所有可用命令" },
-      { name: "id", description: "获取 Chat ID 和 User ID" },
-      { name: "info", description: "查看消息和平台信息" },
-
-      // Group management
-      { name: "welcome", description: "设置欢迎消息 [管理员]" },
-      { name: "rules", description: "设置群组规则 [管理员]" },
-      { name: "announce", description: "发送群组公告 [管理员]" },
-      { name: "stats", description: "查看群组统计" },
-
-      // Moderation
-      { name: "warn", description: "警告成员 [管理员]" },
-      { name: "mute", description: "禁言成员 [管理员]" },
-      { name: "kick", description: "踢出成员 [管理员]" },
-      { name: "ban", description: "封禁成员 [管理员]" },
-
-      // Features
-      { name: "poll", description: "创建投票" },
-      { name: "note", description: "保存笔记" },
-      { name: "dm", description: "发起私聊测试" },
-      { name: "schedule", description: "定时消息" },
-
-      // Interactive
-      { name: "buttons", description: "测试交互按钮" },
-      { name: "keyboard", description: "显示自定义键盘" },
-      { name: "hide", description: "隐藏自定义键盘" },
-      { name: "selectmenu", description: "测试下拉菜单" },
-      { name: "embed", description: "测试嵌入消息" },
-      { name: "caps", description: "显示平台能力矩阵" },
-
-      // Advanced
-      { name: "advanced", description: "显示高级功能" },
-      { name: "inline", description: "测试内联查询" },
-    ];
-
-    try {
-      await telegramAdapter.registerCommands(commands);
-      console.log(`✅ Registered ${commands.length} Telegram commands`);
-    } catch (error: any) {
-      console.error("❌ Failed to register Telegram commands:", error.message);
-    }
-  }
-
-  /**
-   * Register Discord slash commands automatically on startup
-   */
-  private async registerDiscordCommands(discordAdapter: any): Promise<void> {
-    if (!discordAdapter || typeof discordAdapter.registerCommands !== "function") {
-      console.log("⚠️  Discord adapter does not support command registration");
-      return;
-    }
-
-    console.log("⚡ Registering Discord slash commands...");
-
-    const commands = [
-      // Basic commands
-      { name: "start", description: "欢迎消息和使用指南", type: "ChatInput" },
-      { name: "help", description: "显示所有可用命令", type: "ChatInput" },
-      { name: "id", description: "获取 Chat ID 和 User ID", type: "ChatInput" },
-      { name: "info", description: "查看消息和平台信息", type: "ChatInput" },
-
-      // Group management
-      { name: "welcome", description: "设置欢迎消息 [管理员]", type: "ChatInput" },
-      { name: "rules", description: "设置群组规则 [管理员]", type: "ChatInput" },
-      { name: "announce", description: "发送群组公告 [管理员]", type: "ChatInput" },
-      { name: "stats", description: "查看群组统计", type: "ChatInput" },
-
-      // Moderation
-      { name: "warn", description: "警告成员 [管理员]", type: "ChatInput" },
-      { name: "mute", description: "禁言成员 [管理员]", type: "ChatInput" },
-      { name: "kick", description: "踢出成员 [管理员]", type: "ChatInput" },
-      { name: "ban", description: "封禁成员 [管理员]", type: "ChatInput" },
-
-      // Features - with options
-      {
-        name: "poll",
-        description: "创建投票",
-        type: "ChatInput",
-        options: [
-          {
-            name: "content",
-            description: "投票内容和选项（每行一个选项，第一行是问题）",
-            type: "String",
-            required: true,
-          },
-        ],
-      },
-      {
-        name: "note",
-        description: "保存笔记",
-        type: "ChatInput",
-        options: [
-          {
-            name: "content",
-            description: "笔记内容",
-            type: "String",
-            required: false,
-          },
-        ],
-      },
-      { name: "dm", description: "发起私聊测试", type: "ChatInput" },
-
-      // Interactive
-      { name: "buttons", description: "测试交互按钮", type: "ChatInput" },
-      { name: "selectmenu", description: "测试下拉菜单", type: "ChatInput" },
-      { name: "modal", description: "测试模态框表单", type: "ChatInput" },
-      { name: "embed", description: "测试嵌入消息", type: "ChatInput" },
-      { name: "caps", description: "显示平台能力矩阵", type: "ChatInput" },
-
-      // User context menu (right-click on user) - NO description for context menus!
-      { name: "查看用户信息", type: "UserCommand" },
-
-      // Message context menu (right-click on message) - NO description for context menus!
-      { name: "引用消息", type: "MessageCommand" },
-      { name: "翻译消息", type: "MessageCommand" },
-    ];
-
-    try {
-      await discordAdapter.registerCommands(commands);
-      console.log(`✅ Registered ${commands.length} Discord commands`);
-    } catch (error: any) {
-      console.error("❌ Failed to register Discord commands:", error.message);
     }
   }
 

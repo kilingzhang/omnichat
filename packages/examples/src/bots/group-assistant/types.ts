@@ -2,7 +2,7 @@
  * Simple Bot Type Definitions
  */
 
-import type { BaseContext, ExtendedContext, SDK, Message } from "@omnichat/core";
+import type { BaseContext, ExtendedContext, SDK, Message, Adapter } from "@omnichat/core";
 import type { DiscordAdapter, DiscordModal, DiscordSelectMenu, DiscordEntitySelectMenu } from "@omnichat/discord";
 import type { TelegramAdapter } from "@omnichat/telegram";
 
@@ -13,6 +13,42 @@ import type { TelegramAdapter } from "@omnichat/telegram";
 export interface BotContext extends ExtendedContext {
   /** SDK instance for advanced operations */
   sdk: SDK;
+}
+
+// ============================================================================
+// Bot Configuration Types
+// ============================================================================
+
+/** Telegram-specific bot configuration */
+export interface TelegramBotConfig {
+  apiToken?: string;
+  polling?: boolean;
+}
+
+/** Discord-specific bot configuration */
+export interface DiscordBotConfig {
+  botToken?: string;
+  clientId?: string;
+  intents?: string[];
+}
+
+/** External bot configuration from environment */
+export interface ExternalBotConfig {
+  id: string;
+  name?: string;
+  platform: string;
+  enabled?: boolean;
+  telegram?: TelegramBotConfig;
+  discord?: DiscordBotConfig;
+}
+
+/** Bot instance with SDK and adapter */
+export interface BotInstance {
+  id: string;
+  name: string;
+  sdk: SDK;
+  adapter: Adapter;
+  config: ExternalBotConfig;
 }
 
 // ============================================================================
