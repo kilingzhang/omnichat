@@ -7,10 +7,11 @@ Write once, run everywhere. Send and receive messages across Telegram, Discord, 
 ## 🎯 Features
 
 - **📦 Unified API**: One interface for all platforms
+- **📋 Unified Command Registry**: Define commands once, use everywhere
+- **🎛️ Unified Interaction System**: Cross-platform buttons, menus, modals
 - **🔌 Plugin Architecture**: Easy to add new platforms
 - **⚡ Capability-Driven**: Automatically detects and exposes available features
 - **🛡️ Type-Safe**: Full TypeScript support
-- **🎛️ Configurable**: Fine-grained control over enabled capabilities
 - **🔧 Middleware**: Extensible message processing pipeline
 - **📝 Logging**: Built-in logging system for debugging and monitoring
 
@@ -359,6 +360,146 @@ sdk.on(async (message) => {
 });
 ```
 
+## 📋 Unified Command Registry
+
+The Command Registry provides a unified way to define and manage commands across all platforms:
+
+```typescript
+import {
+  CommandRegistry,
+  TelegramCommandAdapter,
+  DiscordCommandAdapter,
+  type UnifiedCommand,
+} from "@omnichat/core";
+
+// 定义命令 - 一次定义，多处使用
+const commands: UnifiedCommand[] = [
+  {
+    name: "ping",
+    description: "检查机器人响应",
+    handler: async (ctx) => {
+      await ctx.reply({ text: "Pong!" });
+    },
+    aliases: ["p"],
+    cooldown: 5000, // 5秒冷却
+  },
+  {
+    name: "poll",
+    description: "创建投票",
+    options: [
+      {
+        name: "question",
+        type: "string",
+        description: "投票问题",
+        required: true,
+      },
+    ],
+    handler: async (ctx) => {
+      const question = ctx.options?.question;
+      await ctx.reply({ text: `投票: ${question}` });
+    },
+  },
+  {
+    name: "keyboard",
+    description: "自定义键盘",
+    platforms: ["telegram"], // 仅 Telegram 可用
+    handler: async (ctx) => {
+      // Telegram 专属逻辑
+    },
+  },
+];
+
+// 创建命令注册表
+const registry = new CommandRegistry({
+  prefix: "/",
+  enableHelp: true,
+});
+
+// 注册命令
+await registry.registerAll(commands);
+
+// 转换为平台格式
+const telegramCommands = TelegramCommandAdapter.toTelegramCommands(commands);
+const discordCommands = DiscordCommandAdapter.toDiscordCommands(commands);
+
+// 注册到各平台
+await telegramAdapter.registerCommands(telegramCommands);
+await discordAdapter.registerCommands(discordCommands);
+```
+
+### Command Registry 功能
+
+| 功能 | 说明 |
+|------|------|
+| `register(command)` | 注册单个命令 |
+| `registerAll(commands)` | 批量注册命令 |
+| `get(name)` | 按名称或别名获取命令 |
+| `unregister(name)` | 注销命令 |
+| `generateHelpText()` | 自动生成帮助文本 |
+| 冷却时间 | 支持命令级别的冷却 |
+| 别名支持 | 一个命令多个触发词 |
+| 平台过滤 | 通过 `platforms` 属性限制平台 |
+
+## 🎛️ Unified Interaction System
+
+The Interaction Registry provides unified handling for buttons, select menus, and modals:
+
+```typescript
+import {
+  InteractionRegistry,
+  button,
+  selectMenu,
+  response,
+} from "@omnichat/core";
+
+const interactionRegistry = new InteractionRegistry();
+
+// 注册按钮处理器
+interactionRegistry.onButton("poll_vote_*", async (ctx) => {
+  const optionIndex = ctx.customId.split("_")[2];
+  await ctx.reply({
+    text: `你投给了选项 ${parseInt(optionIndex) + 1}`,
+    ephemeral: true, // Discord 专属：仅用户可见
+  });
+});
+
+// 等待特定交互
+const buttonClick = await interactionRegistry.waitForButton("confirm", {
+  timeout: 30000,
+});
+```
+
+### 平台能力对照
+
+| 功能 | Telegram | Discord |
+|------|----------|---------|
+| 按钮 | ✅ | ✅ |
+| 下拉菜单 | ❌ | ✅ |
+| 模态框 | ❌ | ✅ |
+| 临时消息 | ❌ | ✅ |
+| 交互超时 | 无 | 3秒 |
+
+### 使用构建器
+
+```typescript
+import { button, selectMenu, response } from "@omnichat/core";
+
+// 构建按钮
+const yesBtn = button("confirm_yes", "✅ 确认")
+  .primary()
+  .build();
+
+const noBtn = button("confirm_no", "❌ 取消")
+  .danger()
+  .build();
+
+// 发送带按钮的消息
+await ctx.reply({
+  text: "确认操作？",
+  buttons: [[yesBtn, noBtn]],
+});
+```
+
 ### Context Properties
 
 | Property | Type | Description |
@@ -608,6 +749,13 @@ omnichat/
 │   │   ├── src/
 │   │   │   ├── core/          # SDK 核心逻辑
 │   │   │   ├── models/        # 统一模型定义
+│   │   │   ├── commands/      # 🆕 统一命令注册表
+│   │   │   │   ├── types.ts
+│   │   │   │   ├── registry.ts
+│   │   │   │   └── platform-adapter.ts
+│   │   │   ├── interactions/  # 🆕 统一交互系统
+│   │   │   │   ├── types.ts
+│   │   │   │   └── registry.ts
 │   │   │   ├── utils/         # 工具函数
 │   │   │   └── index.ts       # 公共 API 导出
 │   │   └── package.json
@@ -626,6 +774,10 @@ omnichat/
 │       └── src/
 │           └── bots/
 │               └── group-assistant/  # 统一 Bot 示例
+│                   ├── index.ts           # 主入口
+│                   ├── unified-commands.ts # 🆕 统一命令定义
+│                   ├── handlers/          # 处理器
+│                   └── services/          # 服务层
 ├── package.json
 ├── pnpm-workspace.yaml
 ├── vitest.config.ts           # 单元测试配置
